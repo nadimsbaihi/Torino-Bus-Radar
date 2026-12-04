@@ -36,3 +36,23 @@ internal fun busLabelRadius(lineWidths: List<Float>, textSize: Float): Float {
 
 // Capitals and digits stand about 0.72 em tall.
 private const val CAP_HALF_HEIGHT = 0.36f
+
+/**
+ * Half the side of a tram's rounded square: [TRAM_SIDE] of its bus circle's radius, so a tram is no
+ * bigger than a bus, unless its name needs more. The square turns with the tram while the name
+ * stays upright, so the name's box is measured as it lies across the square turned to [bearing].
+ */
+internal fun tramHalfSide(
+    busRadius: Float, lineWidths: List<Float>, textSize: Float, margin: Float, bearing: Float?
+): Float {
+    val halfWidth = (lineWidths.maxOrNull() ?: 0f) / 2f
+    val halfHeight = (lineWidths.size - 1) / 2f * textSize + textSize * CAP_HALF_HEIGHT
+    val turn = Math.toRadians((bearing ?: 0f).toDouble())
+    val cos = abs(kotlin.math.cos(turn)).toFloat()
+    val sin = abs(kotlin.math.sin(turn)).toFloat()
+    val needed = max(halfWidth * cos + halfHeight * sin, halfWidth * sin + halfHeight * cos) + margin
+    return max(busRadius * TRAM_SIDE, needed)
+}
+
+// A tram's square is a little inside its bus circle, so the two cover about the same ground.
+internal const val TRAM_SIDE = 0.9f

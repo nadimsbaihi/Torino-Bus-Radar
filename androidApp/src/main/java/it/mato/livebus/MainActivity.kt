@@ -3000,22 +3000,22 @@ private fun placeSuggestions(): ArrayAdapter<OfflinePlace> = object : ArrayAdapt
         paint.textAlign = Paint.Align.CENTER
         // A long name makes the marker bigger, not the writing smaller.
         val ring = 2f * density
-        val labelDiameter = 2f * (busLabelRadius(lines.map(paint::measureText), paint.textSize) +
+        val labelWidths = lines.map(paint::measureText)
+        val labelDiameter = 2f * (busLabelRadius(labelWidths, paint.textSize) +
             ring + 0.5f * density)
         val busDiameter = max((if (closest) 30f else 21f) * density, labelDiameter)
         val busRadius = busDiameter / 2f
         // The bus drawn as a teardrop: its circle runs out to a point the way it is going, like a
         // compass needle, and stays a plain circle when the way is unknown.
         val nose = max(busRadius * 0.55f, 6f * density)
-        // A tram is a rounded rectangle, so it cannot be taken for a round bus. It lies along the
-        // road the way it is going, and stands upright when the way is unknown. The name stays
-        // upright whichever way the body lies, so the body is made wide enough for it at any turn,
-        // and then stretched to stay longer than it is wide.
-        val halfWidth = if (tram) max(busRadius * TRAM_WIDTH, labelDiameter / 2f) else busRadius
-        val halfHeight = if (tram) max(busRadius * TRAM_HEIGHT, halfWidth * 1.4f) else busRadius
-        val corner = busRadius * 0.3f
-        // Turned, a tram reaches as far as its diagonal, or as far as its nose ahead of it.
-        val extent = (if (tram) max(kotlin.math.hypot(halfWidth, halfHeight), halfHeight + nose)
+        // A tram is a rounded square, so it cannot be taken for a round bus, and no bigger than one.
+        // It turns with the way it is going, and stands square when the way is unknown; the name
+        // stays upright, so the square is made big enough for it at this turn.
+        val halfSide = if (tram) tramHalfSide(busRadius, labelWidths, paint.textSize, ring + 0.5f * density, bearing)
+            else busRadius
+        val corner = busRadius * 0.32f
+        // Turned, a tram reaches as far as its corners, or as far as its nose ahead of it.
+        val extent = (if (tram) max(halfSide * kotlin.math.sqrt(2f), halfSide + nose)
             else busRadius + nose) + ring
         val bitmapSize = (extent * 2f).roundToInt()
         val bitmap = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888)
@@ -3028,8 +3028,8 @@ private fun placeSuggestions(): ArrayAdapter<OfflinePlace> = object : ArrayAdapt
 
         val outline = Path().apply {
             if (tram) {
-                addRoundRect(center - halfWidth + ring / 2f, center - halfHeight + ring / 2f,
-                    center + halfWidth - ring / 2f, center + halfHeight - ring / 2f,
+                addRoundRect(center - halfSide + ring / 2f, center - halfSide + ring / 2f,
+                    center + halfSide - ring / 2f, center + halfSide - ring / 2f,
                     corner, corner, Path.Direction.CW)
             } else addCircle(center, center, busRadius - ring / 2f, Path.Direction.CW)
         }
@@ -3040,8 +3040,8 @@ private fun placeSuggestions(): ArrayAdapter<OfflinePlace> = object : ArrayAdapt
                 center + kotlin.math.sin(radians).toFloat() * distance)
             if (tram) {
                 // Drawn heading north, then turned: the nose runs out from the middle of the front.
-                val boxY = halfHeight - ring / 2f
-                val shoulder = halfWidth * 0.55f
+                val boxY = halfSide - ring / 2f
+                val shoulder = halfSide * 0.55f
                 val front = center - boxY + corner * 0.5f
                 outline.op(Path().apply {
                     moveTo(center, center - boxY - nose)
@@ -3456,9 +3456,6 @@ private fun placeSuggestions(): ArrayAdapter<OfflinePlace> = object : ArrayAdapt
     }
 
     private companion object {
-        // A tram marker is this many times its bus circle's radius, wide and tall.
-        const val TRAM_WIDTH = 0.8f
-        const val TRAM_HEIGHT = 1.3f
         const val LATE_PALENESS = 0.3f
         const val TAG = "MatoLiveBus"
         const val JOURNEY_STORE = "active_journey"

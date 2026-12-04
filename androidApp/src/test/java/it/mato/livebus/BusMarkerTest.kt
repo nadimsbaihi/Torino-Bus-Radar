@@ -53,28 +53,30 @@ class BusMarkerTest {
         assertEquals(marker(false, 0f).width, marker(false, 180f).width)
     }
 
-    @Test fun aTramIsAnUprightRectangleWhereABusIsRound() {
-        val bus = marker(false, null, "4")
+    private fun drawnAcross(bitmap: Bitmap) = (0 until bitmap.width).count { Color.alpha(bitmap.getPixel(it, bitmap.height / 2)) > 0 }
+    private fun drawnDown(bitmap: Bitmap) = (0 until bitmap.height).count { Color.alpha(bitmap.getPixel(bitmap.width / 2, it)) > 0 }
+
+    @Test fun aTramIsASquareNoBiggerThanABus() {
+        for ((closest, route) in listOf(false to "4", false to "15", true to "9", false to "16 CD", true to "16 CD")) {
+            val bus = marker(closest, null, route)
+            val tram = marker(closest, null, route, tram = true)
+            assertTrue("a $route tram is square", kotlin.math.abs(drawnAcross(tram) - drawnDown(tram)) <= 1)
+            assertTrue("a $route tram is no wider than its bus", drawnAcross(tram) <= drawnAcross(bus))
+            assertTrue("a $route tram is no taller than its bus", drawnDown(tram) <= drawnDown(bus))
+        }
+        // Not a circle: the square's corner reaches further out than a circle of its width would.
         val tram = marker(false, null, "4", tram = true)
-        fun drawnWidth(bitmap: Bitmap) = (0 until bitmap.width).count { Color.alpha(bitmap.getPixel(it, bitmap.height / 2)) > 0 }
-        fun drawnHeight(bitmap: Bitmap, column: Int) = (0 until bitmap.height).count { Color.alpha(bitmap.getPixel(column, it)) > 0 }
-        assertTrue("a bus is round", kotlin.math.abs(drawnWidth(bus) - drawnHeight(bus, bus.width / 2)) <= 1)
-        assertTrue("a tram is narrower than a bus", drawnWidth(tram) < drawnWidth(bus))
-        assertTrue("a tram is taller than it is wide", drawnHeight(tram, tram.width / 2) > drawnWidth(tram) * 1.4)
-        // A tram line's longest name still leaves an upright tram.
-        val long = marker(true, null, "16 CD", tram = true)
-        assertTrue("a long name stays upright", drawnHeight(long, long.width / 2) > drawnWidth(long))
+        val half = tram.width / 2
+        val corner = (0 until half).last { Color.alpha(tram.getPixel(half + it, half + it)) > 0 }
+        assertTrue("a tram has corners", corner * kotlin.math.sqrt(2.0) > drawnAcross(tram) / 2.0 + 1)
     }
 
-    @Test fun aTramLiesAlongTheWayItIsGoing() {
-        fun drawnAcross(bitmap: Bitmap) = (0 until bitmap.width).count { Color.alpha(bitmap.getPixel(it, bitmap.height / 2)) > 0 }
-        fun drawnDown(bitmap: Bitmap) = (0 until bitmap.height).count { Color.alpha(bitmap.getPixel(bitmap.width / 2, it)) > 0 }
-        val north = marker(false, 0f, "4", tram = true)
-        val east = marker(false, 90f, "4", tram = true)
-        assertTrue("heading north it stands up", drawnDown(north) > drawnAcross(north) * 1.3)
-        assertTrue("heading east it lies down", drawnAcross(east) > drawnDown(east) * 1.3)
-        // Turned or not, the bitmap is the same size and centred on the tram.
-        assertEquals(north.width, east.width)
+    @Test fun aTurnedTramStillHoldsItsName() {
+        val upright = marker(false, 0f, "16 CD", tram = true)
+        val turned = marker(false, 45f, "16 CD", tram = true)
+        // Turned half a corner, the square is grown so the upright name still fits inside it.
+        assertTrue(turned.width >= upright.width)
+        assertEquals(upright.width, marker(false, 90f, "16 CD", tram = true).width)
     }
 
     @Test fun aTramPointsTheWayItIsGoingToo() {

@@ -38,4 +38,23 @@ class BusLabelTest {
             assertTrue(corner <= radius + 1e-4)
         }
     }
+
+    @Test fun aTramIsSmallerThanItsBusUnlessItsNameNeedsMore() {
+        assertEquals(10f * TRAM_SIDE, tramHalfSide(10f, listOf(6f), 10f, 2f, null), 1e-4f)
+        assertEquals(20f / 2f + 2f, tramHalfSide(10f, listOf(20f), 10f, 2f, null), 1e-4f)
+    }
+
+    @Test fun aTurnedTramHasRoomForItsUprightName() {
+        val widths = listOf(14f, 12f)
+        val size = 8f
+        val square = tramHalfSide(5f, widths, size, 0f, null)
+        val turned = tramHalfSide(5f, widths, size, 0f, 45f)
+        assertTrue(turned > square)
+        // Every corner of the name's box lies inside the square turned 45 degrees.
+        val halfHeight = 0.5f * size + size * 0.36f
+        assertTrue((7f + halfHeight) / Math.sqrt(2.0) <= turned + 1e-4)
+        // A half turn or a quarter turn is the same square as standing still.
+        assertEquals(square, tramHalfSide(5f, widths, size, 0f, 180f), 1e-4f)
+        assertEquals(tramHalfSide(5f, listOf(10f), size, 0f, 0f), tramHalfSide(5f, listOf(10f), size, 0f, 360f), 1e-4f)
+    }
 }
