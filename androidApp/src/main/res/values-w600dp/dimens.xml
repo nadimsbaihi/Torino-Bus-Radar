@@ -1,0 +1,5 @@
+<resources>
+    <!-- A phone on its side, or a tablet: the panels keep to the start and the map gets the rest. -->
+    <dimen name="panel_width">400dp</dimen>
+    <dimen name="attribution_start">404dp</dimen>
+</resources>

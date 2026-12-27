@@ -20,16 +20,24 @@ class PlaceSuggestionTest {
     }
 
     @Test fun aStopAndAStationSayWhatTheyAre() {
-        assertEquals(PlaceSuggestion(R.drawable.ic_bus, "Fermata 747 - SOFIA CAP", "GTT stop"),
+        assertEquals(PlaceSuggestion(R.drawable.ic_bus, "Sofia Cap", "Stop 747"),
             PlaceSuggestion.of(context, place("Fermata 747 - SOFIA CAP", "Fermata 747 - SOFIA CAP · GTT stop", "bus_stop")))
         assertEquals(PlaceSuggestion(R.drawable.ic_train, "Torino Porta Susa", "Train station"),
             PlaceSuggestion.of(context, place("Torino Porta Susa", "Torino Porta Susa · Regional train station", "train_station")))
+    }
+
+    @Test fun aPlaceSaysHowFarItIsWhenThatIsKnown() {
+        val stop = place("Fermata 747 - SOFIA CAP", "Fermata 747 - SOFIA CAP · GTT stop", "bus_stop")
+        assertEquals("Stop 747 · 350 m", PlaceSuggestion.of(context, stop, 350f).detail)
+        assertEquals("Stop 747", PlaceSuggestion.of(context, stop, null).detail)
     }
 
     @Test fun savedAndRecentPlacesAreMarkedAsSuch() {
         val saved = SavedPlace("1", "Work", "Via Nizza 10 · Torino", 45.05, 7.67).asOfflinePlace(exactMatch = true)
         assertEquals(PlaceSuggestion(R.drawable.ic_bookmark_filled, "Work", "Via Nizza 10 · Torino"),
             PlaceSuggestion.of(context, saved))
+        val prefix = SavedPlace("2", "Po", "Porta Nuova", 45.06, 7.68).asOfflinePlace(exactMatch = true)
+        assertEquals("Porta Nuova", PlaceSuggestion.of(context, prefix).detail)
         assertEquals(PlaceSuggestion(R.drawable.ic_history, "Via Nizza", "Recent"),
             PlaceSuggestion.of(context, place("Via Nizza", "Via Nizza", RecentDestinations.KIND)))
     }

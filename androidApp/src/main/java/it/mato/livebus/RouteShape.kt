@@ -81,7 +81,15 @@ class RouteShape(val latitudes: DoubleArray, val longitudes: DoubleArray) {
             worst = maxOf(worst, options[stop][pick].distance)
             pick = from[stop][pick]
         }
-        for (stop in 1 until chainages.size) chainages[stop] = maxOf(chainages[stop], chainages[stop - 1])
+        for (stop in 1 until chainages.size) {
+            if (chainages[stop] < chainages[stop - 1]) {
+                chainages[stop] = chainages[stop - 1]
+                val shifted = pointAt(chainages[stop])
+                val dx = (stops[stop].longitude - shifted.longitude) * scale * METRES_PER_DEGREE
+                val dy = (stops[stop].latitude - shifted.latitude) * METRES_PER_DEGREE
+                worst = maxOf(worst, hypot(dx, dy))
+            }
+        }
         return Alignment(chainages, worst)
     }
 
@@ -89,8 +97,9 @@ class RouteShape(val latitudes: DoubleArray, val longitudes: DoubleArray) {
     fun bearingAt(chainage: Double): Float {
         var segment = 0
         while (segment < chain.size - 2 && chain[segment + 1] <= chainage) segment++
-        // A repeated point has no direction; look past it.
+        // A repeated point has no direction; look past it, or back if the shape ends on one.
         while (segment < chain.size - 2 && chain[segment + 1] == chain[segment]) segment++
+        while (segment > 0 && chain[segment + 1] == chain[segment]) segment--
         val degrees = Math.toDegrees(kotlin.math.atan2(xs[segment + 1] - xs[segment], ys[segment + 1] - ys[segment]))
         return ((degrees + 360.0) % 360.0).toFloat()
     }

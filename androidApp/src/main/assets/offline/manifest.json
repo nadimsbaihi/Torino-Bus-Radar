@@ -9,10 +9,10 @@
     "maxlat": 45.21,
     "maxlon": 7.929
   },
-  "places": 163710,
+  "places": 172653,
   "searchSources": {
-    "OpenStreetMap": 159370,
-    "GTT GTFS stops": 4313,
+    "OpenStreetMap": 168324,
+    "GTT GTFS stops": 4302,
     "Trenitalia rail GTFS stations": 27
   },
   "files": {
@@ -21,22 +21,22 @@
       "sha256": "4fabdc83c25ac350e382f4bd72bcfae965a55385cdf88987720a3e0f9d30eb44"
     },
     "places.sqlite": {
-      "bytes": 34865152,
-      "sha256": "de5eb45ffd232af1665180cd1f8ec467ee5a2748ccf710462f5b42b1add25e65"
+      "bytes": 36749312,
+      "sha256": "5140e4a8f0d5ca1e3e3319f5e65bc5e2198f652ca8cb9e3abc30b7a88365f0ca"
     },
     "walk_graph.bin": {
-      "bytes": 17182188,
-      "sha256": "03149a96347426fa149f1b6966750edba11526a29f5567384741aeb6ffd572ae"
+      "bytes": 17166088,
+      "sha256": "4f85ad30a782ff935f3c4d2f6e50d41f10968d0e93ab6f2d2fa1d6d07433af0d"
     }
   },
   "walkGraph": {
-    "nodes": 457542,
-    "arcs": 1003916
+    "nodes": 457109,
+    "arcs": 1002986
   },
   "sourceSha256": {
     "Turin.osm.gz": "b9d8bfc2191685fa60388df83c6b6faa0324590707f5cf889cc75355a8260994",
     "Turin.osm.mapsforge-osm.zip": "e19cbcce0f4dddfdb21a7a75d40e92ef0cabe06cb37b410e859ea191ebb9f9b6",
-    "transit_index.json": "ec8eb98aaccd3101893510affb7a53f86275829944594b9ba4a2653228fb3e48",
+    "transit_index.json": "d287b6bf7c30242f630ae81b4c4dd41b96ba479830bd587f6b2542c070677b7f",
     "trenitalia_rail_index.json": "03500dfad8bd616b2b7261a3a09fffed11ff4f2eaf79c783a5369770bd2842ed"
   }
 }

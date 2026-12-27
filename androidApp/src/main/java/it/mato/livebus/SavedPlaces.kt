@@ -15,14 +15,19 @@ data class SavedPlace(
     val name: String,
     val address: String,
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    /** Set for a favourite stop: choosing it lists its buses instead of planning a journey to it. */
+    val stopId: String? = null
 ) {
     /** The name, then the address when that says more than the name does. */
     val label: String
-        get() = when {
-            address.isBlank() -> name
-            SavedPlaces.key(address).startsWith(SavedPlaces.key(name)) -> address
-            else -> "$name · $address"
+        get() {
+            val nameKey = SavedPlaces.key(name)
+            return when {
+                address.isBlank() -> name
+                nameKey.isNotEmpty() && SavedPlaces.key(address).startsWith(nameKey) -> address
+                else -> "$name · $address"
+            }
         }
 
     fun isAt(otherLatitude: Double, otherLongitude: Double) =
@@ -61,6 +66,8 @@ class SavedPlaces(context: Context) {
     fun at(latitude: Double, longitude: Double): SavedPlace? =
         read().firstOrNull { it.isAt(latitude, longitude) }
 
+    fun byStop(stopId: String): SavedPlace? = read().firstOrNull { it.stopId == stopId }
+
     /**
      * Places whose name or address starts with every word of [query]. A number must match whole,
      * as in the bundled search: house 1 is not house 10. A blank query matches everything.
@@ -91,7 +98,7 @@ class SavedPlaces(context: Context) {
     @Synchronized
     fun save(place: SavedPlace): NameProblem? {
         val name = clean(place.name)
-        if (name.isEmpty()) return NameProblem.BLANK
+        if (name.isEmpty() || key(name).isEmpty()) return NameProblem.BLANK
         val others = read().filter { it.id != place.id }
         if (others.any { key(it.name) == key(name) }) return NameProblem.TAKEN
         write(others + place.copy(name = name))
@@ -110,7 +117,8 @@ class SavedPlaces(context: Context) {
             List(array.length()) { index ->
                 val item = array.getJSONObject(index)
                 SavedPlace(item.getString("id"), item.getString("name"),
-                    item.optString("address"), item.getDouble("lat"), item.getDouble("lon"))
+                    item.optString("address"), item.getDouble("lat"), item.getDouble("lon"),
+                    item.optString("stop").takeIf { it.isNotEmpty() })
             }
         } catch (_: JSONException) {
             // Unreadable data is no reason to stop the search working.
@@ -126,7 +134,8 @@ class SavedPlaces(context: Context) {
                 .put("name", place.name)
                 .put("address", place.address)
                 .put("lat", place.latitude)
-                .put("lon", place.longitude))
+                .put("lon", place.longitude)
+                .put("stop", place.stopId.orEmpty()))
         }
         preferences.edit().putString(PLACES, array.toString()).apply()
         PlaceShortcuts.publish(appContext, places.sortedBy { key(it.name) })
@@ -211,6 +220,8 @@ class RecentDestinations(context: Context) {
         preferences.edit().putString(ITEMS, array.toString()).apply()
     }
 
+    fun clear() = preferences.edit().remove(ITEMS).apply()
+
     companion object {
         const val KIND = "recent"
         const val MAX = 8
@@ -222,16 +233,19 @@ class RecentDestinations(context: Context) {
 
 /** What a `geo:` link asks for: a point, or a place to search for by text. */
 sealed interface GeoTarget {
-    data class Point(val latitude: Double, val longitude: Double) : GeoTarget
+    data class Point(val latitude: Double, val longitude: Double, val label: String? = null) : GeoTarget
     data class Search(val query: String) : GeoTarget
 }
 
 object GeoUri {
-    private val POINT = Regex("""^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)""")
+    // The name of a point is all that its outermost brackets hold: "45.07,7.68(Bar (Centro))".
+    private val NAMED = Regex("""^([^(]*)\((.*)\)\s*$""")
+    // Latitude, longitude and perhaps a height, and nothing after: "6, 10123 Torino" is an address.
+    private val POINT = Regex("""^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*(?:,\s*-?\d+(?:\.\d+)?\s*)?$""")
 
     /**
      * `geo:lat,lng`, `geo:lat,lng?q=...`, `geo:0,0?q=lat,lng(label)` and `geo:0,0?q=address`. A
-     * 0,0 point means "see q"; the label is dropped, as the pin is what gets planned to.
+     * 0,0 point means "see q"; the label names the point, which is what gets planned to.
      */
     fun parse(uri: String): GeoTarget? {
         if (!uri.startsWith("geo:", ignoreCase = true)) return null
@@ -239,12 +253,16 @@ object GeoUri {
         val path = body.substringBefore('?').substringBefore(';')
         val query = body.substringAfter('?', "").split('&')
             .firstOrNull { it.startsWith("q=") }?.substring(2)
-            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
-            ?.replace(Regex("""\s*\([^)]*\)\s*$"""), "")?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        point(path)?.takeIf { !(it.latitude == 0.0 && it.longitude == 0.0) }?.let { return it }
-        query ?: return null
-        return point(query) ?: GeoTarget.Search(query)
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            ?.trim()?.takeIf { it.isNotEmpty() }
+        val named = query?.let(NAMED::matchEntire)
+        // A pin in q is the place itself; the point before it is only where the map was.
+        query?.let { point(named?.groupValues?.get(1) ?: it) }?.let {
+            return it.copy(label = named?.groupValues?.get(2)?.trim()?.takeIf(String::isNotEmpty))
+        }
+        // Beside a point of its own, a q that is not one says what is there.
+        point(path)?.takeIf { !(it.latitude == 0.0 && it.longitude == 0.0) }?.let { return it.copy(label = query) }
+        return query?.let(GeoTarget::Search)
     }
 
     private fun point(text: String): GeoTarget.Point? {

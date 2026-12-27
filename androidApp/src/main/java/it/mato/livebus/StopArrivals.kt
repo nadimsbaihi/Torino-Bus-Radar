@@ -1,5 +1,6 @@
 package it.mato.livebus
 
+import com.google.android.material.button.MaterialButton
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
@@ -8,7 +9,14 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.infowindow.InfoWindow
 
 /** A live bus on its way to a stop, [etaSeconds] from now. */
-data class StopArrival(val vehicleId: String, val route: String, val headsign: String, val etaSeconds: Float)
+data class StopArrival(
+    val vehicleId: String,
+    val route: String,
+    val headsign: String,
+    val etaSeconds: Float,
+    /** Its time of day, for one known from the timetable alone. */
+    val clock: String? = null
+)
 
 object StopArrivals {
     const val MAX_SHOWN = 5
@@ -33,20 +41,37 @@ object StopArrivals {
 }
 
 /** The bubble over a tapped stop: the next buses heading there, redrawn as the live feed refreshes. */
-class StopArrivalsWindow(mapView: MapView, private val onClosed: () -> Unit) :
+class StopArrivalsWindow(
+    mapView: MapView,
+    onGo: () -> Unit = {},
+    onSave: () -> Unit = {},
+    private val onClosed: () -> Unit
+) :
     InfoWindow(R.layout.bubble_stop_arrivals, mapView) {
     private val title = mView.findViewById<TextView>(R.id.stopArrivalsTitle)
     private val rows = mView.findViewById<LinearLayout>(R.id.stopArrivalsRows)
+    private val detail = mView.findViewById<TextView>(R.id.stopArrivalsDetail)
+    private val save = mView.findViewById<MaterialButton>(R.id.stopSave)
     private val empty = mView.findViewById<TextView>(R.id.stopArrivalsEmpty)
 
     init {
         MapBubble.style(mView)
         mView.setOnClickListener { close() }
+        mView.findViewById<View>(R.id.stopGo).setOnClickListener { onGo() }
+        save.setOnClickListener { onSave() }
+    }
+
+    fun setSaved(saved: Boolean) {
+        save.setIconResource(if (saved) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark)
+        save.contentDescription = mView.context.getString(if (saved) R.string.stop_saved else R.string.stop_save)
     }
 
     /** A null [arrivals] means they are still being worked out: the title shows, the list waits. */
-    fun render(stopName: String, arrivals: List<StopArrival>?) {
+    fun render(stopName: String, arrivals: List<StopArrival>?, about: String = "", saved: Boolean = false) {
         title.text = stopName
+        detail.text = about
+        detail.visibility = if (about.isEmpty()) View.GONE else View.VISIBLE
+        setSaved(saved)
         rows.removeAllViews()
         empty.visibility = if (arrivals != null && arrivals.isEmpty()) View.VISIBLE else View.GONE
         val inflater = LayoutInflater.from(mView.context)
@@ -56,8 +81,10 @@ class StopArrivalsWindow(mapView: MapView, private val onClosed: () -> Unit) :
             row.findViewById<TextView>(R.id.arrivalRoute).text = arrival.route
             row.findViewById<TextView>(R.id.arrivalHeadsign).text = TransitIndex.readableCase(arrival.headsign)
             row.findViewById<TextView>(R.id.arrivalEta).text =
-                mView.context.getString(R.string.stop_arrival_eta, minutes)
-            row.contentDescription = mView.context.getString(R.string.stop_arrival_row,
+                arrival.clock ?: mView.context.getString(R.string.stop_arrival_eta, minutes)
+            row.contentDescription = if (arrival.clock != null) mView.context.getString(R.string.stop_arrival_row_clock,
+                arrival.route, TransitIndex.readableCase(arrival.headsign), arrival.clock)
+            else mView.context.getString(R.string.stop_arrival_row,
                 arrival.route, TransitIndex.readableCase(arrival.headsign), minutes)
             rows.addView(row)
         }

@@ -79,4 +79,14 @@ class DepotBusesTest {
         // An out-of-date index must not hide buses that are plainly running.
         assertEquals(listOf("bus"), index().shows(bus("brand-new-trip", 45.03, 7.02)))
     }
+
+    @Test fun aFinishedBusExpiresAfterAnHourOrOnAnotherRoute() {
+        val index = index()
+        assertEquals(listOf("bus"), index.shows(bus("last", 45.049)))
+        assertEquals(emptyList<String>(), index.shows(bus(null, 45.0505)))
+        // Different route without a trip ID is not hidden by the prior route's finished duty.
+        assertEquals(listOf("bus"), index.shows(bus(null, 45.0505, route = "OTHER")))
+        // Same route over an hour later without a trip ID is shown again.
+        assertEquals(listOf("bus"), index.shows(bus(null, 45.0505).copy(timestampSeconds = now + 3_700L)))
+    }
 }

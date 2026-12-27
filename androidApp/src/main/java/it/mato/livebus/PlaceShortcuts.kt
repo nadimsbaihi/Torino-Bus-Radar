@@ -9,6 +9,7 @@ import androidx.core.graphics.drawable.IconCompat
 /** Home-screen shortcuts that open the app and plan a journey to a saved place. */
 object PlaceShortcuts {
     const val ACTION_GO_TO_PLACE = "it.mato.livebus.GO_TO_PLACE"
+    const val ACTION_OPEN_REMINDER = "it.mato.livebus.OPEN_REMINDER"
     const val EXTRA_NAME = "place_name"
     const val EXTRA_LATITUDE = "place_latitude"
     const val EXTRA_LONGITUDE = "place_longitude"
@@ -23,6 +24,15 @@ object PlaceShortcuts {
             .putExtra(EXTRA_NAME, place.name)
             .putExtra(EXTRA_LATITUDE, place.latitude)
             .putExtra(EXTRA_LONGITUDE, place.longitude)
+
+    /** Back to the journey a reminder is running for. */
+    fun reminderIntent(context: Context, alert: BusAlert): Intent {
+        val intent = Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_REMINDER)
+        val place = alert.destination ?: return intent
+        return intent.putExtra(EXTRA_NAME, place.name)
+            .putExtra(EXTRA_LATITUDE, place.latitude)
+            .putExtra(EXTRA_LONGITUDE, place.longitude)
+    }
 
     fun publish(context: Context, places: List<SavedPlace>) {
         runCatching {

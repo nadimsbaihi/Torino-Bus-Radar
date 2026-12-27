@@ -7,10 +7,10 @@ import com.google.android.material.textfield.TextInputEditText
 import it.mato.livebus.databinding.ActivityMainBinding
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.osmdroid.util.GeoPoint
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -23,6 +23,8 @@ import org.robolectric.annotation.SQLiteMode
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.LEGACY)
 class SavedPlacesScreenTest {
+    @get:Rule val screens = Screens()
+
     @Before fun startEmpty() {
         val application = RuntimeEnvironment.getApplication()
         application.getSharedPreferences("saved_places", 0).edit().clear().commit()
@@ -33,7 +35,7 @@ class SavedPlacesScreenTest {
     }
 
     private fun screen(): Pair<MainActivity, ActivityMainBinding> {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = screens.build().setup().get()
         val binding = MainActivity::class.java.getDeclaredField("binding")
             .apply { isAccessible = true }.get(activity) as ActivityMainBinding
         return activity to binding
@@ -41,12 +43,6 @@ class SavedPlacesScreenTest {
 
     private fun dialog(): AlertDialog =
         org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
-
-    private fun invoke(activity: MainActivity, name: String, vararg args: Any) {
-        val method = MainActivity::class.java.declaredMethods.single { it.name == name }
-        method.isAccessible = true
-        method.invoke(activity, *args)
-    }
 
     @Test fun bookmarkButtonNamesTheDestinationAndTheNameThenResolves() {
         val (activity, binding) = screen()
@@ -95,7 +91,7 @@ class SavedPlacesScreenTest {
     @Test fun longPressOnTheMapStartsAJourneyToThatSpot() {
         val (activity, binding) = screen()
 
-        invoke(activity, "goToMapPoint", GeoPoint(45.07031, 7.68690))
+        activity.goToMapPoint(GeoPoint(45.07031, 7.68690))
 
         assertEquals("45.07031, 7.68690", binding.destinationInput.text.toString())
         val destination = MainActivity::class.java.getDeclaredField("directDestination")
@@ -103,6 +99,16 @@ class SavedPlacesScreenTest {
         assertEquals(45.07031, destination.latitude, 1e-9)
         assertEquals(View.VISIBLE, binding.journeyCard.visibility)
         assertFalse(binding.searchProgress.visibility != View.VISIBLE && binding.sharedDirections.text.isNullOrEmpty())
+    }
+
+    @Test fun aPlaceSentFromFarAwayIsNotPlannedTo() {
+        val (activity, binding) = screen()
+
+        activity.consumeSharedDirections(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(android.content.Intent.EXTRA_TEXT, "https://maps.google.com/?q=48.8584,2.2945"))
+
+        assertEquals("", binding.destinationInput.text.toString())
+        assertEquals(View.GONE, binding.journeyCard.visibility)
     }
 
     private fun receiver(binding: ActivityMainBinding): org.osmdroid.events.MapEventsReceiver {
@@ -196,7 +202,7 @@ class SavedPlacesScreenTest {
         val (activity, binding) = screen()
         longPress(binding, GeoPoint(45.07031, 7.68690))
 
-        MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }.invoke(activity)
+        activity.renderVehicles()
 
         assertEquals(45.07031, pins(binding).single().position.latitude, 1e-9)
         assertEquals(1, bubbles(binding).size)
@@ -207,10 +213,10 @@ class SavedPlacesScreenTest {
         val (activity, binding) = screen()
         longPress(binding, GeoPoint(45.07031, 7.68690))
 
-        invoke(activity, "goToMapPoint", GeoPoint(45.06, 7.67))
+        activity.goToMapPoint(GeoPoint(45.06, 7.67))
 
         assertTrue(bubbles(binding).isEmpty())
-        MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }.invoke(activity)
+        activity.renderVehicles()
         assertTrue("the old mark must not come back", pins(binding).none { it.position.latitude == 45.07031 })
     }
 

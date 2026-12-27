@@ -10,9 +10,11 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -20,6 +22,10 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class GttRepositoryTest {
+    @Before fun useGttOnly() {
+        DataSource.save(RuntimeEnvironment.getApplication(), emptyMap(), matoLive = false)
+    }
+
     @Test fun concurrentSearchAndRefreshShareOneDownload() = runBlocking {
         val calls = AtomicInteger()
         val repository = repository(calls)
@@ -52,10 +58,8 @@ class GttRepositoryTest {
         val calls = AtomicInteger()
         val repository = repository(calls, failAfterFirst = true)
         repository.vehicles()
-        GttRepository::class.java.getDeclaredField("fetchedAtMillis").apply {
-            isAccessible = true
-            setLong(repository, -30_000)
-        }
+        val cached = GttRepository::class.java.getDeclaredField("cachedVehicles").apply { isAccessible = true }.get(repository)
+        cached.javaClass.getDeclaredField("atMillis").apply { isAccessible = true }.setLong(cached, -30_000)
         try {
             repository.vehicles()
             fail("An expired cache must not hide a failed refresh")
@@ -88,6 +92,38 @@ class GttRepositoryTest {
     @Test fun positionsStillComeWhenTheTripUpdatesFail() = runBlocking {
         val repository = repository(AtomicInteger(), failTripUpdates = true)
         assertTrue(repository.vehicles().any { it.id == "fresh" })
+    }
+
+    @Test fun mergePositionsDropsMatoTripFieldsWhenGttIsNewerAndMatoHasNoTripId() {
+        val mato = LiveVehicle("9633U", "2U", null, 45.01, 7.66, null, 100, directionId = "1", nextStopCode = "159")
+        val gtt = LiveVehicle("9633U", "4U", "T9U", 45.02, 7.67, null, 120)
+        val merged = GttRepository.mergePositions(listOf(mato), listOf(gtt)).single()
+        assertEquals("T9U", merged.tripId)
+        assertNull(merged.directionId)
+        assertNull(merged.nextStopCode)
+    }
+
+    @Test fun unplacedKeepsFreshTripWhenVehicleAlsoHasStaleEarlierTrip() {
+        val now = System.currentTimeMillis() / 1000
+        val feed = GtfsRealtime.FeedMessage.newBuilder()
+            .setHeader(GtfsRealtime.FeedHeader.newBuilder().setGtfsRealtimeVersion("2.0").setTimestamp(now))
+            .addEntity(GtfsRealtime.FeedEntity.newBuilder().setId("old").setTripUpdate(
+                GtfsRealtime.TripUpdate.newBuilder()
+                    .setTimestamp(now - 600)
+                    .setTrip(GtfsRealtime.TripDescriptor.newBuilder().setTripId("oldTrip").setRouteId("4U")
+                        .setStartDate("20261225").setStartTime("08:00:00"))
+                    .setVehicle(GtfsRealtime.VehicleDescriptor.newBuilder().setId("bus1"))
+                    .addStopTimeUpdate(GtfsRealtime.TripUpdate.StopTimeUpdate.newBuilder().setStopSequence(3))))
+            .addEntity(GtfsRealtime.FeedEntity.newBuilder().setId("new").setTripUpdate(
+                GtfsRealtime.TripUpdate.newBuilder()
+                    .setTimestamp(now - 20)
+                    .setTrip(GtfsRealtime.TripDescriptor.newBuilder().setTripId("newTrip").setRouteId("4U")
+                        .setStartDate("20261225").setStartTime("09:00:00"))
+                    .setVehicle(GtfsRealtime.VehicleDescriptor.newBuilder().setId("bus1"))
+                    .addStopTimeUpdate(GtfsRealtime.TripUpdate.StopTimeUpdate.newBuilder().setStopSequence(4))))
+            .build()
+        val unplaced = GttRepository.unplaced(feed, emptySet(), now)
+        assertEquals(listOf("newTrip"), unplaced.map { it.tripId })
     }
 
     private fun repository(

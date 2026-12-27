@@ -5,6 +5,8 @@ import androidx.annotation.DrawableRes
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import org.osmdroid.util.GeoPoint
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -13,7 +15,8 @@ enum class StepKind { WALK, BUS, TRAIN, METRO, TRANSFER }
 /**
  * One line of a journey: what and where in [text], when in [detail]. A [target] marks a walk the
  * rider can open as directions in Maps; its [origin] is where that leg starts, or null when it
- * starts where the journey does. [getOff] marks where the rider leaves a vehicle.
+ * starts where the journey does. [getOff] marks where the rider leaves a vehicle. [timed] says the
+ * detail is about when, which a clock beside it shows.
  */
 data class JourneyStep(
     val kind: StepKind,
@@ -21,7 +24,8 @@ data class JourneyStep(
     val target: GeoPoint? = null,
     val origin: GeoPoint? = null,
     val detail: String? = null,
-    val getOff: Boolean = false
+    val getOff: Boolean = false,
+    val timed: Boolean = true
 )
 
 /** A caveat under the steps, with the icon that says what it is about. */
@@ -50,16 +54,22 @@ object JourneySteps {
     private const val STALE_POSITION_SECONDS = 120
     // The planner's walking pace.
     private const val WALKING_SPEED = 1.2f
+    private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
     // Below this chance of making a change, the rider is told it is tight rather than how long to wait.
     private const val TIGHT_CHANGE_CHANCE = 0.8f
 
-    fun forBus(context: Context, bus: JourneyChoice) = JourneyGuide(
+    // The number painted on the vehicle tells most trams; the app's index knows the rest.
+    private val TRAM_BY_NUMBER = { vehicle: LiveVehicle -> TramFleet.isTram(vehicle.id) == true }
+
+    /** With [ahead] the journey is for later: [now] is the time it counts from, and all it says is by the clock. */
+    fun forBus(context: Context, bus: JourneyChoice, isTram: (LiveVehicle) -> Boolean = TRAM_BY_NUMBER,
+        now: LocalTime = TrainIndex.now().toLocalTime(), ahead: Boolean = false) = JourneyGuide(
         buildList {
-            addAll(firstBusLeg(context, bus))
+            addAll(firstBusLeg(context, bus, isTram, now, ahead))
             walkToDestination(context, bus.destinationWalkMetres, bus.lastStop,
                 GeoPoint(bus.finalLatitude, bus.finalLongitude))?.let(::add)
         },
-        busNotes(context, bus)
+        if (ahead || bus.scheduled) laterNotes(context, bus, now) else busNotes(context, bus)
     )
 
     fun forTrain(context: Context, train: ScheduledTrainJourney, destination: GeoPoint? = null) = JourneyGuide(
@@ -71,12 +81,19 @@ object JourneySteps {
         }
     )
 
-    fun forMixed(context: Context, mixed: MixedJourney, destination: GeoPoint? = null): JourneyGuide {
+    fun forMixed(
+        context: Context,
+        mixed: MixedJourney,
+        destination: GeoPoint? = null,
+        isTram: (LiveVehicle) -> Boolean = TRAM_BY_NUMBER,
+        now: LocalTime = TrainIndex.now().toLocalTime(),
+        ahead: Boolean = false
+    ): JourneyGuide {
         val bus = mixed.bus
         val train = mixed.train
         val steps = buildList {
             if (mixed.busFirst) {
-                addAll(firstBusLeg(context, bus))
+                addAll(firstBusLeg(context, bus, isTram, now, ahead))
                 walkTo(context, bus.destinationWalkMetres, train.boardAt, bus.lastStop)?.let(::add)
                 addAll(trainLeg(context, train))
                 walkToDestination(context, train.destinationWalkMetres, train.destination.asTransitStop(),
@@ -85,13 +102,14 @@ object JourneySteps {
                 walkTo(context, train.walkingMetres, train.boardAt)?.let(::add)
                 addAll(trainLeg(context, train))
                 walkTo(context, bus.walkingMetres, bus.boardAt, train.destination.asTransitStop())?.let(::add)
-                // The bus is judged against the clock when the train arrives, not now.
-                addAll(busLeg(context, bus, withEta = false))
+                // Its bus comes after the train: like the train's, its time is a time of day.
+                addAll(busLeg(context, bus, isTram, now, byClock = true))
                 walkToDestination(context, bus.destinationWalkMetres, bus.lastStop,
                     destination ?: GeoPoint(bus.finalLatitude, bus.finalLongitude))?.let(::add)
             }
         }
         // A bus planned for after the train is judged by the clock then; "in N min" from now would mislead.
+        if (ahead || bus.scheduled) return JourneyGuide(steps, if (mixed.busFirst) laterNotes(context, bus, now) else emptyList())
         return JourneyGuide(steps, busNotes(context, bus, withBackup = mixed.busFirst))
     }
 
@@ -104,16 +122,30 @@ object JourneySteps {
 
     /**
      * The walk to the boarding stop and the ride, with when to set off so the bus is not missed:
-     * its arrival less the walk. It rides on the walk step, or on boarding when there is no walk.
+     * its arrival less the walk. A rider already at the stop has nothing to set off for.
      */
-    private fun firstBusLeg(context: Context, bus: JourneyChoice): List<JourneyStep> {
-        val steps = listOfNotNull(walkTo(context, bus.walkingMetres, bus.boardAt)) +
-            busLeg(context, bus, withEta = true)
-        val leave = leaveBy(context, bus)
-        val first = steps.first()
-        return listOf(first.copy(detail = listOfNotNull(first.detail, leave).joinToString(" · "))) +
-            steps.drop(1)
+    private fun firstBusLeg(context: Context, bus: JourneyChoice, isTram: (LiveVehicle) -> Boolean,
+        now: LocalTime, ahead: Boolean): List<JourneyStep> {
+        val wait = leaveOffset(bus, null, null)
+        val leave = when {
+            !ahead && !bus.scheduled -> leaveBy(context, bus)
+            // By the timetable, but for now.
+            !ahead && wait < 60f -> context.getString(R.string.leave_now)
+            else -> context.getString(R.string.leave_at_clock, clockAfter(now, wait))
+        }
+        val walk = walkTo(context, bus.walkingMetres, bus.boardAt)?.copy(detail = leave)
+        return listOfNotNull(walk) + busLeg(context, bus, isTram, now, byClock = ahead || bus.scheduled)
     }
+
+    /** The time of day [seconds] after [now], to the nearest second: a run due at 8:24 is not at 8:23:59. */
+    private fun clockAfter(now: LocalTime, seconds: Float): String =
+        now.plusNanos((seconds * 1e9).toLong() + 500_000_000L).format(CLOCK)
+
+    /** What goes for a bus known from the timetable only: nothing about where it is. */
+    private fun laterNotes(context: Context, bus: JourneyChoice, now: LocalTime) = listOfNotNull(bus.backup?.let {
+        JourneyNote(R.drawable.ic_history, context.getString(R.string.missed_it_next_bus_at, it.route,
+            clockAfter(now, it.etaSeconds)))
+    })
 
     internal fun leaveBy(context: Context, bus: JourneyChoice): String {
         val walkSeconds = if (bus.walkingMetres < MIN_WALK_METRES) 0f else bus.walkingMetres / WALKING_SPEED
@@ -122,24 +154,57 @@ object JourneySteps {
         else context.getString(R.string.leave_in, minutes)
     }
 
-    private fun busLeg(context: Context, bus: JourneyChoice, withEta: Boolean): List<JourneyStep> = buildList {
-        add(JourneyStep(StepKind.BUS, context.getString(R.string.step_board_bus, bus.pattern.route),
-            detail = if (withEta) context.getString(R.string.estimated_minutes,
-                ceilMinutes(bus.boardingEtaSeconds)) else null))
+    /** The ride, and the change if there is one. [byClock], arrivals are times of day. */
+    private fun busLeg(
+        context: Context,
+        bus: JourneyChoice,
+        isTram: (LiveVehicle) -> Boolean,
+        now: LocalTime,
+        byClock: Boolean = false
+    ): List<JourneyStep> = buildList {
+        fun clock(etaSeconds: Float) = context.getString(R.string.about_clock, clockAfter(now, etaSeconds))
+        fun arrival(etaSeconds: Float) = if (byClock) clock(etaSeconds)
+            else context.getString(R.string.estimated_minutes, ceilMinutes(etaSeconds))
+        // When the ride ends, as a time of day like a train's: "in 18 min" could be read as its length.
+        fun getOffAt(stop: TransitStop, stops: Int, boardingEta: Float, exitEta: Float) =
+            getOff(context, stop, stops, exitEta.takeIf { it > boardingEta }?.let(::clock))
+        val end = bus.estimatedTotalSeconds - bus.destinationWalkMetres / WALKING_SPEED
+        add(JourneyStep(StepKind.BUS, boardLabel(context, bus.pattern, isTram(bus.vehicle)),
+            detail = details(stopLabel(context, bus.boardAt, named = bus.walkingMetres < MIN_WALK_METRES),
+                arrival(bus.boardingEtaSeconds))))
         val exit = bus.transferAt ?: bus.destination
-        add(JourneyStep(StepKind.BUS, stopName(exit.name), getOff = true))
+        add(getOffAt(exit, bus.stopCount, bus.boardingEtaSeconds, bus.firstExitSeconds))
         bus.secondLeg?.let { leg ->
             walkTo(context, bus.transferWalkMetres, leg.boardAt, exit)?.let(::add)
-            add(JourneyStep(StepKind.TRANSFER, context.getString(R.string.step_change_bus,
-                leg.pattern.route, stopName(leg.boardAt.name)),
-                detail = listOfNotNull(
-                    if (withEta) context.getString(R.string.estimated_minutes,
-                        ceilMinutes(leg.boardingEtaSeconds)) else null,
-                    changeWait(context, leg, bus.transferChance)
-                ).joinToString(" · ")))
-            add(JourneyStep(StepKind.BUS, stopName(leg.exitAt.name), getOff = true))
+            // Changing at the stop just reached needs no second mention of its name, only another stop does.
+            val named = bus.transferWalkMetres < MIN_WALK_METRES && leg.boardAt.id != exit.id
+            add(JourneyStep(StepKind.TRANSFER, boardLabel(context, leg.pattern, isTram(leg.vehicle)),
+                detail = details(stopLabel(context, leg.boardAt, named), arrival(leg.boardingEtaSeconds),
+                    changeWait(context, leg, bus.transferChance))))
+            add(getOffAt(leg.exitAt, leg.stopCount, leg.boardingEtaSeconds, end))
         }
     }
+
+    private fun details(vararg parts: String?) = parts.filterNotNull().joinToString(" · ")
+
+    /** The line and what its front says: the same line runs both ways past most stops. */
+    private fun boardLabel(context: Context, pattern: TransitPattern, tram: Boolean) = context.getString(
+        if (tram) R.string.step_board_tram else R.string.step_board_bus,
+        pattern.route, TransitIndex.readableCase(pattern.headsign))
+
+    /**
+     * The number on the stop's sign, which tells it from the one across the road, and its name when
+     * no walk step has given it. Null when there is nothing to say.
+     */
+    private fun stopLabel(context: Context, stop: TransitStop, named: Boolean): String? = listOfNotNull(
+        stopName(stop.name).takeIf { named },
+        stop.code.takeIf { it.isNotBlank() }?.let { context.getString(R.string.stop_number, it) }
+    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+    private fun getOff(context: Context, stop: TransitStop, stops: Int, at: String?) = JourneyStep(StepKind.BUS, stopName(stop.name),
+        detail = listOfNotNull(stops.takeIf { it > 0 }?.let { context.resources.getQuantityString(R.plurals.stops_to_ride, it, it) }, at)
+            .takeIf { it.isNotEmpty() }?.joinToString(" · "),
+        getOff = true, timed = false)
 
     /** How long the rider waits for the second bus, or a warning when the change may be missed. */
     private fun changeWait(context: Context, leg: JourneyLeg, chance: Float): String =
@@ -167,8 +232,9 @@ object JourneySteps {
                     context.getString(R.string.missed_it_next_bus, it.route, ceilMinutes(it.etaSeconds)))
             },
             bus.turnaround?.let {
+                val since = (System.currentTimeMillis() - it.plannedAtMillis).coerceAtLeast(0) / 1000f
                 JourneyNote(R.drawable.ic_schedule, context.getString(R.string.bus_turnaround_note,
-                    bus.pattern.route, ceilMinutes(it.departsInSeconds)))
+                    bus.pattern.route, ceilMinutes(it.departsInSeconds - since)))
             },
             // GTT gave no position for it: where it is comes from the stops its trip has passed.
             if (bus.vehicle.estimated || bus.secondLeg?.vehicle?.estimated == true) {

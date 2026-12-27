@@ -19,8 +19,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = MatoApplication::class)
@@ -41,7 +39,7 @@ class LocationAndGeocodingTest {
             accuracy = 10f
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
         })
-        assertNull(withTimeout(1_000) { invokeSuspend<Location?>(activity, "obtainLocation") })
+        assertNull(withTimeout(1_000) { activity.obtainLocation() })
     }
 
     @Test fun approximatePermissionCanUseRecentLocation() = runBlocking {
@@ -55,7 +53,7 @@ class LocationAndGeocodingTest {
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
         }
         set(activity, "originLocation", location)
-        val result = invokeSuspend<Location?>(activity, "obtainLocation")
+        val result = activity.obtainLocation()
         assertSame(location, result)
     }
 
@@ -72,7 +70,7 @@ class LocationAndGeocodingTest {
         val provider = CompletableDeferred<Location?>()
         set(activity, "locationRequest", provider)
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            invokeSuspend<Location?>(activity, "obtainLocation")
+            activity.obtainLocation()
         }
         assertFalse(result.isCompleted)
         provider.complete(null)
@@ -81,7 +79,7 @@ class LocationAndGeocodingTest {
 
     @Test fun destinationQueryResolvesFromBundledCityWithoutGeocoder() = runBlocking {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-        val result = invokeSuspend<Pair<Double, Double>?>(activity, "geocode", "Comala")
+        val result = activity.geocode("Comala")
         assertNotNull(result)
         assertEquals(45.0692, result!!.first, 0.0002)
         assertEquals(7.6560, result.second, 0.0002)
@@ -93,7 +91,7 @@ class LocationAndGeocodingTest {
         SavedPlaces(application).save(SavedPlace("a", "Casa di Anna", "Via Roma 14 · Cambiano", 45.0123, 7.7654))
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
 
-        val result = invokeSuspend<Pair<Double, Double>?>(activity, "geocode", "casa di anna")
+        val result = activity.geocode("casa di anna")
 
         assertEquals(45.0123, result!!.first, 1e-9)
         assertEquals(7.7654, result.second, 1e-9)
@@ -102,7 +100,7 @@ class LocationAndGeocodingTest {
     @Test fun aMapPinResolvesFromItsCoordinatesAlone() = runBlocking {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
 
-        val result = invokeSuspend<Pair<Double, Double>?>(activity, "geocode", "45.07031, 7.68690")
+        val result = activity.geocode("45.07031, 7.68690")
 
         assertEquals(45.07031, result!!.first, 1e-9)
         assertEquals(7.6869, result.second, 1e-9)
@@ -114,13 +112,4 @@ class LocationAndGeocodingTest {
             set(activity, value)
         }
     }
-
-    private suspend fun <T> invokeSuspend(activity: MainActivity, name: String, vararg args: Any): T =
-        suspendCoroutineUninterceptedOrReturn { continuation ->
-            val method = MainActivity::class.java.declaredMethods.single {
-                it.name == name && it.parameterTypes.lastOrNull() == Continuation::class.java
-            }
-            method.isAccessible = true
-            method.invoke(activity, *args, continuation)
-        }
 }

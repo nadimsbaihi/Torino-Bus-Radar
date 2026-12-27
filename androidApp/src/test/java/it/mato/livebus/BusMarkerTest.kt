@@ -3,7 +3,6 @@ package it.mato.livebus
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.BitmapDrawable
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,11 +22,8 @@ class BusMarkerTest {
     }
 
     private fun marker(closest: Boolean, bearing: Float?, route: String = "67", tram: Boolean = false): Bitmap {
-        val drawable = MainActivity::class.java.getDeclaredMethod("createBusDirectionMarker",
-            Boolean::class.javaPrimitiveType, java.lang.Float::class.java, String::class.java, BusLook::class.java,
-            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }
-            .invoke(activity, closest, bearing, route, BusLook.LIVE, 0xFF1565C0.toInt(), tram) as BitmapDrawable
+        val drawable = MapMarkers.createBusDirectionMarker(
+            activity, closest, bearing, route, BusLook.LIVE, 0xFF1565C0.toInt(), tram)
         return drawable.bitmap
     }
 
@@ -51,6 +47,13 @@ class BusMarkerTest {
         for (bearing in listOf(0.0, 90.0, 180.0, 270.0)) assertTrue(!drawnTowards(still, bearing, 0.85))
         // The bitmap is centred on the bus, whichever way it points, so the marker sits on the bus.
         assertEquals(marker(false, 0f).width, marker(false, 180f).width)
+    }
+
+    @Test fun negativeBearingStillDrawsDirectionArrow() {
+        val cache = BusIconCache()
+        val bitmap = cache.get(activity, false, -90f, "67", BusLook.LIVE, tram = false).bitmap
+        assertTrue(drawnTowards(bitmap, 270.0, 0.85))
+        assertTrue(!drawnTowards(bitmap, 90.0, 0.85))
     }
 
     @Test fun aTramIsAnUprightRectangleWhereABusIsRound() {

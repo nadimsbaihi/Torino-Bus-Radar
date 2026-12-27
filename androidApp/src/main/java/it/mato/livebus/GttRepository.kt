@@ -1,5 +1,7 @@
 package it.mato.livebus
 
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.Locale
 import com.google.transit.realtime.GtfsRealtime
 import android.util.Log
 import android.os.SystemClock
@@ -56,33 +58,45 @@ data class LiveVehicle(
     fun ageSecondsAt(nowSeconds: Long): Long = (nowSeconds - timestampSeconds).coerceAtLeast(0)
 }
 
-/** What GTT's alerts say about the metro now; only short-lived ones, such as a closure, count. */
-object MetroAlerts {
+/** What GTT's alerts say about its lines now; only short-lived ones, such as a closure or a detour, count. */
+object LineAlerts {
     // GTT's metro in its feeds; the live positions never carry it, but the alerts do.
-    const val ROUTE_ID = "METROU"
+    const val METRO = "METROU"
     // A bulletin that stands for months ("lift status", posted for ten years) is not news.
     private const val MAX_SPAN_SECONDS = 60L * 24 * 3600
 
-    fun from(feed: GtfsRealtime.FeedMessage, nowSeconds: Long): List<String> =
-        feed.entityList.mapNotNull { entity ->
-            val alert = entity.alert.takeIf { entity.hasAlert() } ?: return@mapNotNull null
-            if (alert.informedEntityList.none { it.routeId.removePrefix("gtt:") == ROUTE_ID }) return@mapNotNull null
+    /** The headline of every current notice, by the route it is about; one about no route in particular is left out. */
+    fun from(feed: GtfsRealtime.FeedMessage, nowSeconds: Long,
+        language: String = Locale.getDefault().language): Map<String, List<String>> {
+        val byRoute = LinkedHashMap<String, MutableSet<String>>()
+        for (entity in feed.entityList) {
+            val alert = entity.alert.takeIf { entity.hasAlert() } ?: continue
             val periods = alert.activePeriodList
-            val current = periods.isEmpty() || periods.any { period ->
-                (!period.hasStart() || period.start <= nowSeconds) && (!period.hasEnd() || nowSeconds < period.end)
+            // Judged by the period it is in: a notice may have a short one now and others before or after.
+            val news = periods.any { period ->
+                period.hasStart() && period.hasEnd() && nowSeconds in period.start until period.end &&
+                    period.end - period.start <= MAX_SPAN_SECONDS
             }
-            val standing = periods.isEmpty() || periods.any { period ->
-                !period.hasStart() || !period.hasEnd() || period.end - period.start > MAX_SPAN_SECONDS
+            if (!news) continue
+            val texts = alert.headerText.translationList.filter { it.text.isNotBlank() }
+            val header = (texts.firstOrNull { it.language.substringBefore('-').equals(language, ignoreCase = true) }
+                ?: texts.firstOrNull())?.text?.trim() ?: continue
+            alert.informedEntityList.map { it.routeId.ifEmpty { it.trip.routeId }.removePrefix("gtt:") }.filter(String::isNotEmpty).forEach { route ->
+                byRoute.getOrPut(route, ::LinkedHashSet).add(header)
             }
-            if (!current || standing) return@mapNotNull null
-            alert.headerText.translationList.firstOrNull()?.text?.trim()?.takeIf(String::isNotEmpty)
-        }.distinct()
+        }
+        return byRoute.mapValues { it.value.toList() }
+    }
 }
 
 class GttRepository {
     private val refreshLock = Mutex()
-    private var cachedVehicles: List<LiveVehicle>? = null
-    private var fetchedAtMillis = 0L
+    /** What a fetch brought, and when; replaced as one, as it is read from the screen and the reminder alike. */
+    private class Fetched<T>(val value: T, val atMillis: Long)
+    @Volatile private var cachedVehicles: Fetched<List<LiveVehicle>>? = null
+    @Volatile private var cachedAlerts: Fetched<Map<String, List<String>>>? = null
+    // Counts the changes of source: what an old one still sends must not be kept as the new one's.
+    private val source = AtomicInteger()
     // GTT's server can think for half a minute before sending its first byte, so waiting less gives no buses at all.
     private val client = OkHttpClient.Builder()
         .connectTimeout(Duration.ofSeconds(5))
@@ -95,26 +109,25 @@ class GttRepository {
         .build()
 
     suspend fun vehicles(forceRefresh: Boolean = false): List<LiveVehicle> = refreshLock.withLock {
-        cachedVehicles?.takeIf { !forceRefresh && SystemClock.elapsedRealtime() - fetchedAtMillis < 15_000 }
-            ?.let { return@withLock freshVehicles(it) }
-        val vehicles = withContext(Dispatchers.IO) { fetchVehicles() }
-        cachedVehicles = vehicles
-        fetchedAtMillis = SystemClock.elapsedRealtime()
+        cachedVehicles?.takeIf { !forceRefresh && SystemClock.elapsedRealtime() - it.atMillis < 15_000 }
+            ?.let { return@withLock freshVehicles(it.value) }
+        val asked = source.get()
+        val vehicles = withContext(Dispatchers.IO) { fetchVehicles(asked) }
+        if (asked == source.get()) cachedVehicles = Fetched(vehicles, SystemClock.elapsedRealtime())
         freshVehicles(vehicles)
     }
 
     /** Forgets what was fetched, so the next call asks the feeds afresh (after the rider changes source). */
     fun reset() {
+        source.incrementAndGet()
         matoLive.close()
         cachedVehicles = null
-        cachedMetroAlerts = null
-        fetchedAtMillis = 0L
-        alertsFetchedAtMillis = 0L
+        cachedAlerts = null
     }
 
     /** The buses last fetched, still young enough to show, and when they came; null before any fetch. */
     fun lastFetch(): Pair<List<LiveVehicle>, Long>? =
-        cachedVehicles?.let { freshVehicles(it) to fetchedAtMillis }?.takeIf { it.first.isNotEmpty() }
+        cachedVehicles?.let { freshVehicles(it.value) to it.atMillis }?.takeIf { it.first.isNotEmpty() }
 
     private fun freshVehicles(vehicles: List<LiveVehicle>): List<LiveVehicle> {
         val now = System.currentTimeMillis() / 1000
@@ -122,26 +135,24 @@ class GttRepository {
     }
 
     private val alertsLock = Mutex()
-    private var cachedMetroAlerts: List<String>? = null
-    private var alertsFetchedAtMillis = 0L
 
-    /** GTT's current notices about the metro, refreshed every few minutes. */
-    suspend fun metroAlerts(): List<String> = alertsLock.withLock {
-        cachedMetroAlerts?.takeIf { SystemClock.elapsedRealtime() - alertsFetchedAtMillis < 300_000 }
-            ?.let { return@withLock it }
+    /** GTT's current notices by route, refreshed every few minutes. */
+    suspend fun lineAlerts(): Map<String, List<String>> = alertsLock.withLock {
+        cachedAlerts?.takeIf { SystemClock.elapsedRealtime() - it.atMillis < 300_000 }
+            ?.let { return@withLock it.value }
+        val asked = source.get()
         val alerts = withContext(Dispatchers.IO) {
             fetch(DataSource.url(DataSource.Feed.ALERTS)).use { response ->
                 check(response.isSuccessful) { "GTT alerts returned ${response.code}" }
-                MetroAlerts.from(GtfsRealtime.FeedMessage.parseFrom(requireNotNull(response.body).byteStream()),
+                LineAlerts.from(GtfsRealtime.FeedMessage.parseFrom(requireNotNull(response.body).byteStream()),
                     System.currentTimeMillis() / 1000)
             }
         }
-        cachedMetroAlerts = alerts
-        alertsFetchedAtMillis = SystemClock.elapsedRealtime()
+        if (asked == source.get()) cachedAlerts = Fetched(alerts, SystemClock.elapsedRealtime())
         alerts
     }
 
-    private suspend fun fetchVehicles(): List<LiveVehicle> = coroutineScope {
+    private suspend fun fetchVehicles(asked: Int): List<LiveVehicle> = coroutineScope {
         // Positions often come without their trip (most buses, some evenings); the trip updates
         // still name the trips each vehicle is on or about to start, and follow buses the position
         // feed leaves out altogether (two thirds of them on a bad day).
@@ -150,18 +161,15 @@ class GttRepository {
             // Both feeds at once: the MATO website's buses first (they move every few seconds), then
             // any GTT's position feed has that the website does not. Either one alone still gives a map.
             val gttTask = async {
-                try { fetchPositions() } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
+                try { Result.success(fetchPositions()) } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                     Log.w(TAG, "GTT vehicle positions unavailable; MATO live only", error)
-                    null
+                    Result.failure(error)
                 }
             }
-            val mato = matoLiveVehicles()
+            val mato = matoLiveVehicles(asked)
             val gtt = gttTask.await()
-            when {
-                mato == null -> gtt ?: fetchPositions()
-                gtt == null -> mato
-                else -> mergePositions(mato, gtt)
-            }
+            // Neither: GTT's own failure is the one to report. It took long enough not to be asked twice.
+            if (mato == null) gtt.getOrThrow() else gtt.getOrNull()?.let { mergePositions(mato, it) } ?: mato
         } else fetchPositions()
         val updates = updatesTask.await() ?: return@coroutineScope vehicles
         val hints = tripHints(updates)
@@ -186,11 +194,16 @@ class GttRepository {
     private val matoLive by lazy { MatoLiveFeed(client) }
 
     /** The buses the MATO website shows, or null when that feed gives none so GTT's stand in. */
-    private suspend fun matoLiveVehicles(): List<LiveVehicle>? {
+    private suspend fun matoLiveVehicles(asked: Int): List<LiveVehicle>? {
+        if (asked != source.get() || !DataSource.matoLive()) return null
         // A feed just opened has the whole fleet within a few seconds, not at once.
         if (matoLive.connect()) {
-            repeat(12) { if (matoLive.vehicles().isEmpty()) delay(500) }
+            repeat(12) {
+                if (asked != source.get() || !DataSource.matoLive()) return null
+                if (matoLive.vehicles().isEmpty()) delay(500) else return@repeat
+            }
         }
+        if (asked != source.get() || !DataSource.matoLive()) return null
         return matoLive.vehicles().takeIf { it.isNotEmpty() }.also {
             if (it == null) Log.w(TAG, "MATO live feed gave no buses; using GTT's")
         }
@@ -273,7 +286,8 @@ class GttRepository {
                 val newer = if (other.timestampSeconds > live.timestampSeconds) other else live
                 val tripId = newer.tripId ?: live.tripId ?: other.tripId
                 // The website's direction and next stop go with its trip; with another one they would mislead.
-                val websiteTrip = live.tripId == null || live.tripId == tripId
+                val websiteTrip = (live.tripId != null && live.tripId == tripId) ||
+                    (newer === live && other.tripId == null && other.routeId == live.routeId)
                 newer.copy(
                     tripId = tripId,
                     bearing = newer.bearing ?: live.bearing ?: other.bearing,
@@ -287,6 +301,24 @@ class GttRepository {
             return merged + gtt.filter { it.id !in known }
         }
 
+        /** Orders GTFS trip startDate + startTime (supporting hours >= 24); missing values sort last. */
+        internal fun tripStartOrder(trip: GtfsRealtime.TripDescriptor): Long {
+            val date = trip.startDate.trim()
+            val time = trip.startTime.trim()
+            if (date.length != 8 || time.isEmpty()) return Long.MAX_VALUE
+            val day = try {
+                java.time.LocalDate.parse(date, java.time.format.DateTimeFormatter.BASIC_ISO_DATE).toEpochDay()
+            } catch (_: Exception) {
+                return Long.MAX_VALUE
+            }
+            val parts = time.split(':')
+            if (parts.size != 3) return Long.MAX_VALUE
+            val hours = parts[0].toLongOrNull() ?: return Long.MAX_VALUE
+            val minutes = parts[1].toLongOrNull() ?: return Long.MAX_VALUE
+            val seconds = parts[2].toLongOrNull() ?: return Long.MAX_VALUE
+            return day * 86_400L + hours * 3_600L + minutes * 60L + seconds
+        }
+
         /** Each vehicle's trips in the trip updates, by when they start ("20261015" "09:56:00"). */
         internal fun tripHints(feed: GtfsRealtime.FeedMessage): Map<String, List<String>> =
             feed.entityList.asSequence()
@@ -295,7 +327,7 @@ class GttRepository {
                 .filter { it.trip.tripId.isNotBlank() }
                 .groupBy { it.vehicle.id }
                 .mapValues { (_, updates) ->
-                    updates.sortedBy { it.trip.startDate + it.trip.startTime.padStart(8, '0') }
+                    updates.sortedBy { tripStartOrder(it.trip) }
                         .map { it.trip.tripId }.distinct()
                 }
 
@@ -312,13 +344,17 @@ class GttRepository {
         ): List<LiveVehicle> = feed.entityList.asSequence()
             .filter { it.hasTripUpdate() && it.tripUpdate.vehicle.id.isNotBlank() }
             .map { it.tripUpdate }
-            .filter { it.vehicle.id !in positioned && it.trip.tripId.isNotBlank() && it.stopTimeUpdateCount > 0 }
-            .groupBy { it.vehicle.id }
-            .mapNotNull { (id, updates) ->
-                val current = updates.minBy { it.trip.startDate + it.trip.startTime.padStart(8, '0') }
-                val next = current.stopTimeUpdateList.minOf { it.stopSequence }
-                val timestamp = if (current.hasTimestamp()) current.timestamp else feed.header.timestamp
+            .mapNotNull { update ->
+                if (update.vehicle.id in positioned || update.trip.tripId.isBlank() ||
+                    update.stopTimeUpdateCount == 0) return@mapNotNull null
+                val next = update.stopTimeUpdateList.minOf { it.stopSequence }
+                val timestamp = if (update.hasTimestamp()) update.timestamp else feed.header.timestamp
                 if (next <= 1 || nowSeconds - timestamp > MAX_POSITION_AGE_SECONDS) return@mapNotNull null
+                Triple(update, next, timestamp)
+            }
+            .groupBy { (update, _, _) -> update.vehicle.id }
+            .map { (id, updates) ->
+                val (current, next, timestamp) = updates.minBy { (update, _, _) -> tripStartOrder(update.trip) }
                 LiveVehicle(id, current.trip.routeId.removePrefix("gtt:"), current.trip.tripId, 0.0, 0.0, null,
                     timestamp, label = current.vehicle.label.takeIf(String::isNotBlank), nextStopSequence = next)
             }

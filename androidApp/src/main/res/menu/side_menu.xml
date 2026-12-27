@@ -10,6 +10,10 @@ looks (each setting shows its current value), then help and the app itself.
             android:id="@+id/menuSavedPlaces"
             android:icon="@drawable/ic_bookmark"
             android:title="@string/saved_places_title" />
+        <item
+            android:id="@+id/menuNearbyStops"
+            android:icon="@drawable/ic_place"
+            android:title="@string/nearby_stops" />
     </group>
     <item android:title="@string/menu_section_map">
         <menu>
@@ -33,15 +37,15 @@ looks (each setting shows its current value), then help and the app itself.
                 android:icon="@drawable/ic_bus"
                 android:title="@string/bus_filter"
                 app:actionLayout="@layout/menu_value" />
+            <item
+                android:id="@+id/menuZoomButtons"
+                android:icon="@drawable/ic_zoom_in"
+                android:title="@string/zoom_buttons"
+                app:actionLayout="@layout/menu_value" />
         </menu>
     </item>
     <item android:title="@string/menu_section_app">
         <menu>
-            <item
-                android:id="@+id/menuDataSource"
-                android:icon="@drawable/ic_refresh"
-                android:title="@string/data_source"
-                app:actionLayout="@layout/menu_value" />
             <item
                 android:id="@+id/menuHowTo"
                 android:icon="@drawable/ic_help"
@@ -52,14 +56,27 @@ looks (each setting shows its current value), then help and the app itself.
                 android:title="@string/check_for_updates"
                 app:actionLayout="@layout/menu_value" />
             <item
+                android:id="@+id/menuClearRecents"
+                android:icon="@drawable/ic_history"
+                android:title="@string/clear_recents" />
+            <item
+                android:id="@+id/menuCredits"
+                android:icon="@drawable/ic_info"
+                android:title="@string/credits_title" />
+        </menu>
+    </item>
+    <item android:title="@string/menu_section_advanced">
+        <menu>
+            <item
                 android:id="@+id/menuTimetables"
                 android:icon="@drawable/ic_schedule"
                 android:title="@string/timetables"
                 app:actionLayout="@layout/menu_value" />
             <item
-                android:id="@+id/menuCredits"
-                android:icon="@drawable/ic_info"
-                android:title="@string/credits_title" />
+                android:id="@+id/menuDataSource"
+                android:icon="@drawable/ic_refresh"
+                android:title="@string/data_source"
+                app:actionLayout="@layout/menu_value" />
         </menu>
     </item>
 </menu>

@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 class MatoLiveFeed(private val client: OkHttpClient, private val url: String = URL) {
     private val positions = ConcurrentHashMap<String, LiveVehicle>()
     private val lock = Any()
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     private var inbox = ByteArrayOutputStream()
     @Volatile private var lastAskedMillis = 0L
     @Volatile private var lastMessageMillis = 0L
@@ -35,6 +35,7 @@ class MatoLiveFeed(private val client: OkHttpClient, private val url: String = U
         lastAskedMillis = System.currentTimeMillis()
         if (socket != null) return false
         inbox = ByteArrayOutputStream()
+        lastMessageMillis = System.currentTimeMillis()
         val request = Request.Builder().url(url)
             .header("Sec-WebSocket-Protocol", "mqtt")
             .header("User-Agent", "Torino-Bus-Radar-Android/0.1")
@@ -57,6 +58,7 @@ class MatoLiveFeed(private val client: OkHttpClient, private val url: String = U
         keepAlive = null
         socket?.close(1000, null)
         socket = null
+        lastMessageMillis = 0L
         positions.clear()
     }
 
@@ -73,6 +75,7 @@ class MatoLiveFeed(private val client: OkHttpClient, private val url: String = U
 
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (synchronized(lock) { socket !== webSocket }) return
             lastMessageMillis = System.currentTimeMillis()
             val connect = lengthPrefixed("MQTT".toByteArray()) + byteArrayOf(4, 2, 0, 60) +
                 lengthPrefixed("mato-${System.nanoTime().toString(16)}".toByteArray())
@@ -82,6 +85,7 @@ class MatoLiveFeed(private val client: OkHttpClient, private val url: String = U
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (synchronized(lock) { socket !== webSocket }) return
             lastMessageMillis = System.currentTimeMillis()
             receive(bytes.toByteArray())
         }
@@ -94,55 +98,85 @@ class MatoLiveFeed(private val client: OkHttpClient, private val url: String = U
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = forget(webSocket)
 
         private fun forget(webSocket: WebSocket) = synchronized(lock) {
-            if (socket === webSocket) { socket = null; keepAlive?.cancel(false); keepAlive = null }
+            if (socket === webSocket) {
+                socket = null
+                keepAlive?.cancel(false)
+                keepAlive = null
+                lastMessageMillis = 0L
+                positions.clear()
+            }
         }
     }
 
     /** Takes in bytes from the connection: whole MQTT packets are read at once, a cut-short one waits for the rest. */
     internal fun receive(bytes: ByteArray) = synchronized(inbox) {
+        if (inbox.size() + bytes.size > MAX_INBOX_BYTES) {
+            Log.w(TAG, "MATO live feed inbox exceeded limit; resetting")
+            inbox.reset()
+            close()
+            return@synchronized
+        }
         inbox.write(bytes)
         drain()
     }
 
     /** Reads every whole MQTT packet waiting in the inbox; a packet cut short stays for the next message. */
     private fun drain() {
-        var data = inbox.toByteArray()
+        val data = inbox.toByteArray()
         var at = 0
         while (data.size - at >= 2) {
             var length = 0
             var multiplier = 1
+            var digits = 0
             var i = at + 1
             var complete = false
             while (i < data.size) {
                 val b = data[i++].toInt() and 0xFF
                 length += (b and 0x7F) * multiplier
-                multiplier *= 128
+                digits++
                 if (b and 0x80 == 0) { complete = true; break }
+                if (digits >= 4) {
+                    Log.w(TAG, "Malformed MQTT remaining length; resetting")
+                    inbox.reset()
+                    close()
+                    return
+                }
+                multiplier *= 128
+            }
+            if (length < 0 || length > MAX_INBOX_BYTES) {
+                Log.w(TAG, "Oversized MQTT packet ($length bytes); resetting")
+                inbox.reset()
+                close()
+                return
             }
             if (!complete || data.size - i < length) break
             if (data[at].toInt() and 0xF0 == 0x30) publish(data[at].toInt(), data, i, length)
             at = i + length
         }
-        inbox = ByteArrayOutputStream().also { it.write(data, at, data.size - at) }
+        inbox.reset()
+        if (at < data.size) inbox.write(data, at, data.size - at)
     }
 
     private fun publish(header: Int, data: ByteArray, start: Int, length: Int) {
-        val topicLength = ((data[start].toInt() and 0xFF) shl 8) or (data[start + 1].toInt() and 0xFF)
-        val topic = String(data, start + 2, topicLength)
-        val payloadAt = start + 2 + topicLength + if ((header shr 1) and 3 != 0) 2 else 0
-        val payload = String(data, payloadAt, start + length - payloadAt)
-        val vehicle = topic.split('/').getOrNull(2)?.takeIf(String::isNotBlank) ?: return
-        // An empty message says the bus has left service.
-        if (payload.isEmpty()) { positions.remove(vehicleId(vehicle)); return }
-        // The broker opens every subscription with each topic's last message, flagged as retained. Its
-        // age is unknown (a message carries no time) and buses that left without saying so stay in it
-        // for good, so it would show them as fresh for minutes. A bus that is running says where it is
-        // within seconds (half of them in four), so only the live messages count.
-        if (header and 1 != 0) return
         try {
+            if (length < 2) return
+            val topicLength = ((data[start].toInt() and 0xFF) shl 8) or (data[start + 1].toInt() and 0xFF)
+            val qosBytes = if ((header shr 1) and 3 != 0) 2 else 0
+            if (2 + topicLength + qosBytes > length) return
+            val topic = String(data, start + 2, topicLength)
+            val payloadAt = start + 2 + topicLength + qosBytes
+            val payload = String(data, payloadAt, start + length - payloadAt)
+            val vehicle = topic.split('/').getOrNull(2)?.takeIf(String::isNotBlank) ?: return
+            // An empty message says the bus has left service.
+            if (payload.isEmpty()) { positions.remove(vehicleId(vehicle)); return }
+            // The broker opens every subscription with each topic's last message, flagged as retained. Its
+            // age is unknown (a message carries no time) and buses that left without saying so stay in it
+            // for good, so it would show them as fresh for minutes. A bus that is running says where it is
+            // within seconds (half of them in four), so only the live messages count.
+            if (header and 1 != 0) return
             parse(topic, payload, System.currentTimeMillis() / 1000)?.let { positions[it.id] = it }
         } catch (error: Exception) {
-            Log.d(TAG, "Unreadable MATO live message on $topic")
+            Log.d(TAG, "Unreadable MATO live message")
         }
     }
 
@@ -195,6 +229,7 @@ class MatoLiveFeed(private val client: OkHttpClient, private val url: String = U
         const val URL = "https://mapi.5t.torino.it/scre"
         private const val TAG = "MatoLiveFeed"
         private const val IDLE_CLOSE_MILLIS = 120_000L
+        private const val MAX_INBOX_BYTES = 1_048_576
         private val JSONObject_NULL: Any = org.json.JSONObject.NULL
     }
 }

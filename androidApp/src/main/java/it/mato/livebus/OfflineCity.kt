@@ -3,6 +3,7 @@ package it.mato.livebus
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import org.json.JSONObject
+import org.osmdroid.views.overlay.simplefastpoint.LabelledGeoPoint
 import java.io.File
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -29,20 +30,71 @@ class OfflineCity private constructor(
 ) {
     private val walkGraph by lazy { WalkGraph.load(walkGraphFile) }
 
+    /** The offline map shares the same places as search. Load on an IO thread. */
+    internal val mapPlaces: List<LabelledGeoPoint> by lazy {
+        database.rawQuery("""
+            SELECT lat, lon, name
+            FROM places WHERE kind IN ('place', 'feature', 'amenity')
+            ORDER BY CASE kind WHEN 'place' THEN 0 WHEN 'feature' THEN 1 ELSE 2 END, id
+        """.trimIndent(), null).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(LabelledGeoPoint(cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2)))
+                }
+            }
+        }
+    }
+
     fun walkingDistancesFrom(latitude: Double, longitude: Double): WalkGraph.Distances =
         walkGraph.distancesFrom(latitude, longitude)
 
     fun shortWalkMetres(fromLatitude: Double, fromLongitude: Double,
-                        toLatitude: Double, toLongitude: Double): Float? =
-        walkGraph.shortWalkMetres(fromLatitude, fromLongitude, toLatitude, toLongitude)
+                        toLatitude: Double, toLongitude: Double,
+                        maxMetres: Float = WalkGraph.MAX_TRANSFER_METRES): Float? =
+        walkGraph.shortWalkMetres(fromLatitude, fromLongitude, toLatitude, toLongitude, maxMetres)
 
     fun shortWalkRoute(fromLatitude: Double, fromLongitude: Double,
-                       toLatitude: Double, toLongitude: Double): WalkGraph.Route? =
-        walkGraph.shortWalkRoute(fromLatitude, fromLongitude, toLatitude, toLongitude)
+                       toLatitude: Double, toLongitude: Double,
+                       maxMetres: Float = WalkGraph.MAX_TRANSFER_METRES): WalkGraph.Route? =
+        walkGraph.shortWalkRoute(fromLatitude, fromLongitude, toLatitude, toLongitude, maxMetres)
+
+    /** The house number or place closest to a point, if one is close enough to describe it; on an IO thread. */
+    fun nearestAddress(latitude: Double, longitude: Double): String? {
+        val lonScale = cos(Math.toRadians(latitude))
+        val lat = NEAR_DEGREES
+        val lon = NEAR_DEGREES / lonScale
+        // An address first; a shop's name only where there is none.
+        return database.rawQuery("""
+            SELECT name, lat, lon, kind FROM places
+            WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND kind IN ('address', 'place', 'feature', 'amenity')
+        """.trimIndent(), arrayOf(latitude - lat, latitude + lat, longitude - lon, longitude + lon)
+            .map { "%.6f".format(Locale.ROOT, it) }.toTypedArray()).use { cursor ->
+            var best: String? = null
+            var bestRank = Double.MAX_VALUE
+            while (cursor.moveToNext()) {
+                val north = cursor.getDouble(1) - latitude
+                val east = (cursor.getDouble(2) - longitude) * lonScale
+                val rank = north * north + east * east +
+                    when (cursor.getString(3)) { "address" -> 0.0; "amenity" -> 2.0; else -> 1.0 }
+                if (rank < bestRank) {
+                    bestRank = rank
+                    best = cursor.getString(0)
+                }
+            }
+            best
+        }
+    }
 
     /** Places matching [query]; among equally good matches the ones near the given point come first. */
     fun search(query: String, nearLatitude: Double? = null, nearLongitude: Double? = null): List<OfflinePlace> {
         val words = searchWords(query)
+        val found = search(words, nearLatitude, nearLongitude)
+        // "Str" is short for Strada, unless that finds nothing and the name simply starts so.
+        val typed = typedWords(query)
+        return if (found.isEmpty() && typed != words) search(typed, nearLatitude, nearLongitude) else found
+    }
+
+    private fun search(words: List<String>, nearLatitude: Double?, nearLongitude: Double?): List<OfflinePlace> {
         // One letter matches most of the table and would sort all of it on every keystroke.
         if (words.isEmpty() || words.singleOrNull()?.length == 1) return emptyList()
         val key = words.joinToString(" ")
@@ -65,13 +117,14 @@ class OfflineCity private constructor(
             FROM search JOIN places p ON p.id = search.rowid
             WHERE search MATCH ?
             ORDER BY exact_match DESC,
-                     CASE WHEN p.kind = 'train_station' THEN 0 ELSE 1 END,
+                     CASE p.kind WHEN 'train_station' THEN 0
+                                 WHEN 'feature' THEN 2 WHEN 'amenity' THEN 3 ELSE 1 END,
                      CASE WHEN p.name_key LIKE ? THEN 0 ELSE 1 END,
                      CASE p.kind WHEN 'place' THEN 0 WHEN 'address' THEN 1
                                  WHEN 'bus_stop' THEN 2 ELSE 3 END,
                      $distance,
                      length(p.name), length(p.label), p.id
-            LIMIT 12
+            LIMIT $MOST_FOUND
         """.trimIndent()
         return database.rawQuery(sql, arrayOf(key, key, expression, "$key%"))
             .use { cursor ->
@@ -128,6 +181,10 @@ class OfflineCity private constructor(
                 database, File(directory, "walk_graph.bin"))
         }
 
+        // A big station is dozens of points of one name; the callers fold those, and need what comes after.
+        private const val MOST_FOUND = 60
+        // About 60 metres: further off, an address would name another street.
+        private const val NEAR_DEGREES = 0.00054
         private val MARKS = Regex("\\p{M}+")
         private val SEPARATORS = Regex("[^\\p{L}\\p{N}]+")
         // How people abbreviate street types: "c.so", "p.za", "v.le", "str.".
@@ -142,7 +199,9 @@ class OfflineCity private constructor(
 
         /** The words a search sees in [text]: accents and punctuation dropped, "c.so" spelled out. */
         internal fun searchWords(text: String): List<String> =
-            expandAbbreviations(normalize(text).split(' ').filter { it.isNotEmpty() })
+            expandAbbreviations(typedWords(text))
+
+        private fun typedWords(text: String) = normalize(text).split(' ').filter { it.isNotEmpty() }
 
         private fun expandAbbreviations(words: List<String>): List<String> {
             val result = ArrayList<String>(words.size)

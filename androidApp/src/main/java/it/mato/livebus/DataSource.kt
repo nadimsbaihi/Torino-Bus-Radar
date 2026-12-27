@@ -47,18 +47,20 @@ object DataSource {
 
     fun matoLive(): Boolean = matoLive
 
+    fun hasCustomUrls(): Boolean = custom.isNotEmpty()
+
     fun isCustom(): Boolean = custom.isNotEmpty() || matoLive != BuildConfig.MATO_LIVE_DEFAULT
 
     fun isValid(url: String): Boolean {
-        val lower = url.trim().lowercase()
-        return (lower.startsWith("https://") || lower.startsWith("http://")) && lower.length > 8 &&
-            url.trim().toHttpUrlOrNull() != null
+        // The app makes no unencrypted connections, so an http address would only ever fail.
+        return url.trim().toHttpUrlOrNull()?.isHttps == true
     }
 
     /** Saves the rider's URLs (blank resets one to GTT's) and applies them at once. */
     fun save(context: Context, urls: Map<Feed, String>, matoLive: Boolean = false) {
         val edit = context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit()
-        edit.putBoolean(MATO_LIVE, matoLive)
+        // The default is not kept as a choice: the other APK, installed over this one, has another.
+        if (matoLive == BuildConfig.MATO_LIVE_DEFAULT) edit.remove(MATO_LIVE) else edit.putBoolean(MATO_LIVE, matoLive)
         Feed.entries.forEach { feed ->
             val value = urls[feed].orEmpty().trim()
             if (value.isEmpty() || value == feed.default) edit.remove(feed.key) else edit.putString(feed.key, value)

@@ -4,10 +4,10 @@ import android.content.Intent
 import androidx.core.content.pm.ShortcutManagerCompat
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.osmdroid.util.GeoPoint
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -19,6 +19,8 @@ import org.robolectric.annotation.SQLiteMode
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.LEGACY)
 class PlaceShortcutsTest {
+    @get:Rule val screens = Screens()
+
     private val application get() = RuntimeEnvironment.getApplication()
 
     @Before fun startEmpty() {
@@ -52,7 +54,7 @@ class PlaceShortcutsTest {
         SavedPlaces(application).save(place)
         val intent = PlaceShortcuts.intentFor(application, place)
 
-        val activity = Robolectric.buildActivity(MainActivity::class.java, intent).setup().get()
+        val activity = screens.build(intent).setup().get()
 
         val destination = MainActivity::class.java.getDeclaredField("directDestination")
             .apply { isAccessible = true }.get(activity) as GeoPoint

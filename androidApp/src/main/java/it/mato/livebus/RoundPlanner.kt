@@ -41,7 +41,9 @@ class PlanRequest(
     // Only journeys that include a train count (for asking after a bus-train connection alone).
     val requireTrain: Boolean = false,
     val startSeconds: Float = 0f,
-    val maxDestinationWalk: Float = Float.POSITIVE_INFINITY
+    val maxDestinationWalk: Float = Float.POSITIVE_INFINITY,
+    // Journeys that end after this do not count, however good they are otherwise.
+    val latestArrival: Float = Float.POSITIVE_INFINITY
 )
 
 /**
@@ -135,6 +137,8 @@ class PlannedChoice(val journey: PlannedJourney, val reason: OptionReason)
 class RoundPlanner(private val request: PlanRequest, private val check: () -> Unit = {}) {
     private val candidates = ArrayList<PlannedJourney>()
     private var bestScore = Float.POSITIVE_INFINITY
+    private var bestTotal = Float.POSITIVE_INFINITY
+    private var bestWalk = Float.POSITIVE_INFINITY
     private var round = 0
     private var previous: Array<ArrayList<Label>?> = arrayOfNulls(request.stopCount)
 
@@ -168,8 +172,11 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
                 val here = arrivals[stop] ?: continue
                 for (label in here) {
                     insert(next, label)
-                    // A rider far behind the best journey so far will not catch up by changing.
-                    if (label.time + label.cost > bestScore + RELAX_SLACK_SECONDS) continue
+                    // A rider far behind the best journey so far will not catch up by changing,
+                    // unless they save walking within the extra time allowed for least-walking options.
+                    if (label.time + label.cost > bestScore + RELAX_SLACK_SECONDS &&
+                        label.time > bestTotal &&
+                        !(label.walkMetres < bestWalk && label.time <= bestTotal + EXTRA_WALK_TIME_SECONDS)) continue
                     for (path in request.footpathsFrom(stop)) {
                         val seconds = path.metres / WALK_SPEED
                         insert(next, Label(path.to, label.time + seconds,
@@ -246,10 +253,12 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
     private fun keep(boardings: ArrayList<Boarding>, candidate: Boarding) {
         for (other in boardings) {
             if (other.cost <= candidate.cost && other.first >= candidate.first &&
-                (other.cost < candidate.cost || other.first > candidate.first ||
-                    other.label.walkMetres <= candidate.label.walkMetres)) return
+                other.label.walkMetres <= candidate.label.walkMetres) return
         }
-        boardings.removeAll { candidate.cost <= it.cost && candidate.first >= it.first }
+        boardings.removeAll {
+            candidate.cost <= it.cost && candidate.first >= it.first &&
+                candidate.label.walkMetres <= it.label.walkMetres
+        }
         boardings.add(candidate)
         if (boardings.size > MAX_BOARDINGS) boardings.remove(boardings.maxByOrNull { it.cost })
     }
@@ -270,11 +279,14 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
         }
         val seconds = walk / WALK_SPEED
         val total = arrival.time + seconds
+        if (total > request.latestArrival) return
         val score = total + arrival.cost + request.walkingWeight * seconds
         if (score > bestScore + KEEP_SLACK_SECONDS) return
         candidates.add(PlannedJourney(arrival, walk, total, arrival.walkMetres + walk, score))
         if (score < bestScore) {
             bestScore = score
+            bestTotal = total
+            bestWalk = arrival.walkMetres + walk
             if (candidates.size > PURGE_AT) candidates.removeAll { it.score > bestScore + KEEP_SLACK_SECONDS }
         }
     }
@@ -295,8 +307,7 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
         a.lastRoute == b.lastRoute && a.trains == b.trains &&
             a.time <= b.time && a.boardTime + a.margin <= b.boardTime + b.margin && a.cost <= b.cost &&
             a.firstBoardDestination >= b.firstBoardDestination &&
-            (a.time < b.time || a.boardTime + a.margin < b.boardTime + b.margin || a.cost < b.cost ||
-                a.firstBoardDestination > b.firstBoardDestination || a.walkMetres <= b.walkMetres)
+            a.walkMetres <= b.walkMetres && a.sigma <= b.sigma && a.lastWalkSeconds <= b.lastWalkSeconds
 
     /** The best journey, and those worth showing beside it, each with the reason it is there. */
     fun choose(): List<PlannedChoice> {
@@ -327,7 +338,7 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
         const val TRANSFER_MARGIN_SECONDS = 20f
         const val ALIGHTING_SECONDS = 60f
         const val TRAIN_BOARDING_SECONDS = 120f
-        private const val MAX_HORIZON_SECONDS = 3 * 3600f
+        internal const val MAX_HORIZON_SECONDS = 3 * 3600f
         private const val MAX_LABELS_PER_STOP = 8
         private const val MAX_BOARDINGS = 4
         private const val RELAX_SLACK_SECONDS = 120f

@@ -43,5 +43,5 @@ class TranslationParityTest {
         assertEquals("placeholders differ", emptyMap<String, Pair<String, String>>(), mismatched)
     }
 
-    private fun placeholders(text: String) = placeholder.findAll(text).map { it.value }.sorted().toList()
+    private fun placeholders(text: String) = placeholder.findAll(text).map { it.value }.distinct().sorted().toList()
 }

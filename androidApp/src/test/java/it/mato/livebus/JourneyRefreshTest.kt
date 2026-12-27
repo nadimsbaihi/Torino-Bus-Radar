@@ -7,9 +7,9 @@ import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -21,8 +21,10 @@ import java.time.Duration
 @Config(sdk = [33], application = MatoApplication::class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class JourneyRefreshTest {
+    @get:Rule val screens = Screens()
+
     private fun screen(): Pair<MainActivity, ActivityMainBinding> {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = screens.build().setup().get()
         val binding = MainActivity::class.java.getDeclaredField("binding")
             .apply { isAccessible = true }.get(activity) as ActivityMainBinding
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))

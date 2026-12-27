@@ -12,10 +12,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.osmdroid.util.GeoPoint
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -34,6 +34,8 @@ import java.time.Duration
 @Config(sdk = [33], application = MatoApplication::class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class NavigationBackTest {
+    @get:Rule val screens = Screens()
+
     private val board = TransitStop("board", "Via Roma", 45.0703, 7.6869)
     private val exit = TransitStop("exit", "Piazza Castello", 45.09, 7.6869)
     private val pattern = TransitPattern("p", "60U", "60", "Exit", "0", emptySet(), listOf(board, exit))
@@ -53,7 +55,7 @@ class NavigationBackTest {
     }
 
     private fun screen(): Pair<MainActivity, ActivityMainBinding> {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = screens.build().setup().get()
         val binding = MainActivity::class.java.getDeclaredField("binding")
             .apply { isAccessible = true }.get(activity) as ActivityMainBinding
         settle()
@@ -63,18 +65,8 @@ class NavigationBackTest {
     /** Runs layout passes and the sheet's settle animation to the end. */
     private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
 
-    private fun call(activity: MainActivity, name: String, vararg args: Any?) {
-        val method = MainActivity::class.java.declaredMethods.first { it.name == name && it.parameterCount == args.size }
-        method.isAccessible = true
-        method.invoke(activity, *args)
-    }
-
     private fun show(activity: MainActivity, choice: JourneyChoice = journey) {
-        val method = MainActivity::class.java.getDeclaredMethod("displayJourney",
-            String::class.java, Pair::class.java, JourneyChoice::class.java,
-            ScheduledTrainJourney::class.java, Boolean::class.javaPrimitiveType)
-        method.isAccessible = true
-        method.invoke(activity, "Piazza Castello", exit.latitude to exit.longitude, choice, null, false)
+        activity.displayJourney("Piazza Castello", exit.latitude to exit.longitude, choice, null, false)
         settle()
     }
 
@@ -189,7 +181,7 @@ class NavigationBackTest {
     @Test fun noLocationWithoutAJourneyLeavesTheMapAlone() {
         val (activity, binding) = screen()
 
-        call(activity, "showLocationHint")
+        activity.showLocationHint()
         settle()
 
         // A bar at the bottom says so; no journey panel opens around the complaint.
@@ -245,8 +237,8 @@ class NavigationBackTest {
         assertEquals(1, binding.journeySteps.childCount)
     }
 
-    @Test fun zoomingWithTwoFingersPutsTheZoomButtonsAwayForGood() {
-        val (_, binding) = screen()
+    @Test fun theZoomButtonsStayUntilTheMenuPutsThemAway() {
+        val (activity, binding) = screen()
         assertEquals(View.VISIBLE, binding.zoomControls.visibility)
 
         fun touch(action: Int, pointers: Int) {
@@ -259,10 +251,15 @@ class NavigationBackTest {
         touch(MotionEvent.ACTION_DOWN, 1)
         touch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2)
         settle()
+        // Pinching once is no reason to take them from someone who also needs one hand free.
+        assertEquals(View.VISIBLE, binding.zoomControls.visibility)
 
+        activity.showZoomButtons(false)
         assertEquals(View.GONE, binding.zoomControls.visibility)
-        val (_, again) = screen()
+        val (later, again) = screen()
         assertEquals(View.GONE, again.zoomControls.visibility)
+        later.showZoomButtons(true)
+        assertEquals(View.VISIBLE, again.zoomControls.visibility)
     }
 
     @Test fun backFirstClearsAHighlightedBusThenClosesTheJourney() {
@@ -364,7 +361,7 @@ class NavigationBackTest {
         val (activity, binding) = screen()
         show(activity)
 
-        call(activity, "showJourneyMessage", activity.getString(R.string.journey_failed))
+        activity.showJourneyMessage(activity.getString(R.string.journey_failed))
         settle()
 
         assertEquals(0, binding.journeySteps.childCount)
@@ -418,7 +415,7 @@ class NavigationBackTest {
         val (activity, binding) = screen()
         shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
 
-        call(activity, "openWalkingDirections", GeoPoint(45.07, 7.68), null)
+        activity.openWalkingDirections(GeoPoint(45.07, 7.68), null)
         settle()
 
         val message = binding.coordinator.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
@@ -429,7 +426,7 @@ class NavigationBackTest {
     @Test fun aLegWithItsOwnStartOpensTheDirectionsPageWithThatOrigin() {
         val (activity, _) = screen()
 
-        call(activity, "openWalkingDirections", GeoPoint(45.08, 7.69), GeoPoint(45.07, 7.68))
+        activity.openWalkingDirections(GeoPoint(45.08, 7.69), GeoPoint(45.07, 7.68))
 
         val intent = shadowOf(activity).nextStartedActivity
         assertEquals("com.google.android.apps.maps", intent.`package`)
@@ -467,14 +464,12 @@ class NavigationBackTest {
         assertEquals(View.VISIBLE, binding.searchCard.visibility)
         assertEquals(View.VISIBLE, binding.alertRow.visibility)
 
-        val start = Class.forName("it.mato.livebus.CustomStart").declaredConstructors.first()
-            .apply { isAccessible = true }.newInstance("Casa", GeoPoint(45.0, 7.0))
-        MainActivity::class.java.getDeclaredField("customStart").apply { isAccessible = true }.set(activity, start)
+        activity.customStart = CustomStart("Casa", GeoPoint(45.0, 7.0))
         show(activity)
         // Nobody is walking to the stop from there, so the leave reminder is not offered.
         assertEquals(View.GONE, binding.alertRow.visibility)
 
-        call(activity, "closeJourney")
+        activity.closeJourney()
         settle()
         assertEquals(View.GONE, binding.routeCard.visibility)
         assertNull(field(activity, "customStart"))

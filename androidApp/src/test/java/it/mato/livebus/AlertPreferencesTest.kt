@@ -38,6 +38,13 @@ class AlertPreferencesTest {
         assertEquals(5, AlertPreferences.spareMinutes(application))
     }
 
+    @Test fun theWalkAsPlannedIsKeptForWhenThePhoneHasNoPosition() {
+        AlertPreferences.save(application, alert().copy(walkMetres = 240f))
+        assertEquals(240f, AlertPreferences.load(application)!!.walkMetres, 0f)
+        AlertPreferences.save(application, alert())
+        assertEquals(-1f, AlertPreferences.load(application)!!.walkMetres, 0f)
+    }
+
     @Test fun anAlertKeepsItsBusAndSpareTimeAcrossSaveAndLoad() {
         AlertPreferences.save(application, alert(spare = 5))
         val loaded = AlertPreferences.load(application)!!
@@ -55,5 +62,27 @@ class AlertPreferencesTest {
     @Test fun aFreshAlertIsKept() {
         AlertPreferences.save(application, alert())
         assertNotNull(AlertPreferences.load(application))
+    }
+
+    @Test fun aTimetableReminderKeepsItsTimesAndPlacesAndLastsUntilItsTrainIsIn() {
+        val now = System.currentTimeMillis()
+        val saved = alert().copy(startedAt = now - AlertPreferences.MAX_AGE_MILLIS - 1,
+            departsAt = now - 60_000, arrivesAt = now + 60_000, exitStopId = "x",
+            exit = AlertPlace("Fermi", 45.07, 7.59), destination = AlertPlace("Casa", 45.08, 7.58))
+        AlertPreferences.save(application, saved)
+        assertEquals(saved, AlertPreferences.load(application))
+
+        AlertPreferences.save(application, saved.copy(arrivesAt = now - AlertPreferences.LATE_MILLIS - 1))
+        assertNull(AlertPreferences.load(application))
+    }
+
+    @Test fun howFarTheReminderGotIsKeptForWhenAndroidRestartsIt() {
+        AlertPreferences.save(application, alert())
+        assertEquals(AlertStage.WAITING, AlertPreferences.loadStage(application).first)
+        AlertPreferences.saveStage(application, AlertStage.RIDING, "bus-2")
+        assertEquals(AlertStage.RIDING to "bus-2", AlertPreferences.loadStage(application))
+        // The next reminder starts from the beginning.
+        AlertPreferences.save(application, alert())
+        assertEquals(AlertStage.WAITING, AlertPreferences.loadStage(application).first)
     }
 }

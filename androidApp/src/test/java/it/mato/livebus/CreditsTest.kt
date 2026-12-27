@@ -12,9 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -26,12 +26,14 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [33], application = MatoApplication::class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class CreditsTest {
+    @get:Rule val screens = Screens()
+
     private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
 
     private fun TextView.links() = (text as Spanned).getSpans(0, text.length, URLSpan::class.java).map { it.url }
 
     @Test fun theMapCreditOpensEverySourceWithTheWordingItsLicenceAsksFor() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val activity = screens.build().setup().get()
         val binding = MainActivity::class.java.getDeclaredField("binding")
             .apply { isAccessible = true }.get(activity) as ActivityMainBinding
         settle()

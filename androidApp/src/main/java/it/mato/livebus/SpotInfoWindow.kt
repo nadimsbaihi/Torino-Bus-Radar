@@ -1,5 +1,6 @@
 package it.mato.livebus
 
+import android.view.MotionEvent
 import android.view.View
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.infowindow.MarkerInfoWindow
@@ -15,6 +16,9 @@ internal class SpotInfoWindow(
         view.findViewById<View>(R.id.spotGo).setOnClickListener { onGo() }
         view.findViewById<View>(R.id.spotCancel).setOnClickListener { onCancel() }
         // The stock bubble closes when touched; here that would leave the pin with no question.
-        view.setOnTouchListener { _, _ -> true }
+        view.setOnTouchListener { touched, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) touched.performClick()
+            true
+        }
     }
 }

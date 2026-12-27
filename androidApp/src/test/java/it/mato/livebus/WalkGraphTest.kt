@@ -55,21 +55,16 @@ class WalkGraphTest {
         val distances = city.walkingDistancesFrom(origin.latitude, origin.longitude)
         set("walkingFromOrigin", distances)
         set("walkingMode", true)
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply {
-            isAccessible = true
-        }
-        render.invoke(activity)
+        activity.renderVehicles()
         val walkingLines = binding.map.overlays.filterIsInstance<Polyline>()
             .filter { it.outlinePaint.pathEffect != null }
         assertEquals(2, walkingLines.size)
         assertTrue(walkingLines.all { it.actualPoints.size > 2 })
-        val displayedMetres = MainActivity::class.java.getDeclaredMethod(
-            "directWalkingDistance", Double::class.javaPrimitiveType, Double::class.javaPrimitiveType
-        ).apply { isAccessible = true }.invoke(activity, destination.latitude, destination.longitude) as Float
+        val displayedMetres = activity.directWalkingDistance(destination.latitude, destination.longitude)
         assertEquals(distances.routeTo(destination.latitude, destination.longitude)!!.metres,
             displayedMetres, 0.5f)
         set("walkingFromOrigin", null)
-        render.invoke(activity)
+        activity.renderVehicles()
         assertTrue(binding.map.overlays.filterIsInstance<Polyline>().none {
             it.outlinePaint.pathEffect != null
         })

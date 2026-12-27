@@ -39,7 +39,18 @@ data class PlaceSuggestion(@DrawableRes val icon: Int, val title: String, val de
             return kotlin.math.sqrt(north * north + east * east)
         }
 
+        /** The row for [place], ending in how far it is when [metres] says so. */
+        fun of(context: Context, place: OfflinePlace, metres: Float?): PlaceSuggestion {
+            val row = of(context, place)
+            if (metres == null) return row
+            return row.copy(detail = listOf(row.detail, formatDistance(context, metres)).filter { it.isNotEmpty() }.joinToString(" · "))
+        }
+
         fun of(context: Context, place: OfflinePlace): PlaceSuggestion {
+            if (place.kind == LINE_KIND) return PlaceSuggestion(R.drawable.ic_bus,
+                context.getString(R.string.line_name, place.name), context.getString(R.string.suggestion_line))
+            if (place.kind == NOTHING_KIND) return PlaceSuggestion(R.drawable.ic_search,
+                context.getString(R.string.suggestion_none), "")
             // A spot pressed on the map is known only by its coordinates, which make a poor title.
             if (place.kind == "pin" || MapPin.parse(place.name) != null) {
                 return PlaceSuggestion(if (place.kind == RecentDestinations.KIND) R.drawable.ic_history else R.drawable.ic_place,
@@ -47,14 +58,21 @@ data class PlaceSuggestion(@DrawableRes val icon: Int, val title: String, val de
             }
             // The bundled labels read "name · town" (or "name · GTT stop"); the town is the useful part.
             val rest = place.label.removePrefix("★ ").let { label ->
-                if (label.startsWith(place.name)) label.removePrefix(place.name).removePrefix(" · ") else label
+                when {
+                    label == place.name -> ""
+                    label.startsWith("${place.name} · ") -> label.removePrefix("${place.name} · ")
+                    else -> label
+                }
             }.takeIf { it.isNotBlank() && it != place.name }
             return when (place.kind) {
                 SavedPlace.KIND -> PlaceSuggestion(R.drawable.ic_bookmark_filled, place.name,
                     rest ?: context.getString(R.string.suggestion_saved))
                 RecentDestinations.KIND -> PlaceSuggestion(R.drawable.ic_history, place.name,
                     context.getString(R.string.suggestion_recent))
-                "bus_stop" -> PlaceSuggestion(R.drawable.ic_bus, place.name, context.getString(R.string.suggestion_bus_stop))
+                "bus_stop" -> PlaceSuggestion(R.drawable.ic_bus, TransitIndex.cleanStopName(place.name),
+                    // The number is what tells the two sides of the road apart.
+                    StopDirectory.numberIn(place.name)?.let { context.getString(R.string.stop_number, it) }
+                        ?: context.getString(R.string.suggestion_bus_stop))
                 "train_station" -> PlaceSuggestion(R.drawable.ic_train, place.name,
                     context.getString(R.string.suggestion_train_station))
                 else -> PlaceSuggestion(R.drawable.ic_place, place.name, rest.orEmpty())

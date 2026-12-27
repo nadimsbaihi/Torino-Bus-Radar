@@ -21,6 +21,9 @@ object DataFiles {
     fun usingDownloads(context: Context, names: List<String>) =
         names.any { readFromDownload[it] ?: File(folder(context), it).isFile }
 
+    /** [name] is to be read again: until then it counts by the copy that will be read. */
+    internal fun forgetSource(name: String) { readFromDownload.remove(name) }
+
     /** Reads [name] with [parse]: the downloaded copy if it parses, else the copy bundled with the app. */
     fun <T> load(context: Context, name: String, parse: (String) -> T): T {
         val downloaded = File(folder(context), name)
@@ -30,7 +33,7 @@ object DataFiles {
             } catch (error: Exception) {
                 // A damaged or unreadable download must never leave the app without a timetable.
                 Log.w(TAG, "Dropping downloaded $name", error)
-                DataUpdates.forget(context, name)
+                DataUpdates.forgetSet(context, name)
             }
         }
         return parse(context.assets.open(name).bufferedReader().use { it.readText() })

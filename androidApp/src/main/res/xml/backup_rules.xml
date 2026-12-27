@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 11 and earlier, where one list covers both cloud backup and moving to a new phone.
+    Later versions: data_extraction_rules.xml. Keep the two lists the same.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="saved_places.xml" />
+    <exclude domain="sharedpref" path="recent_destinations.xml" />
+    <exclude domain="sharedpref" path="bus_alert.xml" />
+    <exclude domain="sharedpref" path="data_updates.xml" />
+    <exclude domain="sharedpref" path="app_updates.xml" />
+    <exclude domain="sharedpref" path="osmdroid.xml" />
+    <exclude domain="file" path="data" />
+</full-backup-content>

@@ -1,6 +1,7 @@
 package it.mato.livebus
 
 import android.app.Application
+import android.util.Log
 import org.osmdroid.config.Configuration
 import org.osmdroid.mapsforge.MapsForgeTileSource
 
@@ -12,11 +13,21 @@ class MatoApplication : Application() {
     private val timetableLock = Any()
     private var transit: TransitIndex? = null
     private var trains: TrainIndex? = null
+    private var busTimes: BusTimetable? = null
+    // Of its own, so that reading it keeps nobody waiting for the others.
+    private val busTimesLock = Any()
 
     val transitIndex: TransitIndex
         get() = synchronized(timetableLock) { transit ?: TransitIndex.load(this).also { transit = it } }
     val trainIndex: TrainIndex
         get() = synchronized(timetableLock) { trains ?: TrainIndex.load(this).also { trains = it } }
+
+    /** Only for journeys planned ahead, which do without it if it cannot be read. */
+    val busTimetable: BusTimetable?
+        get() = synchronized(busTimesLock) {
+            busTimes ?: runCatching { BusTimetable.load(this) }
+                .onFailure { Log.w("MatoLiveBus", "No bus timetable", it) }.getOrNull().also { busTimes = it }
+        }
 
     /**
      * Reads the timetables again, to pick up a download without restarting the app. Parses first and
@@ -27,8 +38,12 @@ class MatoApplication : Application() {
         val newTransit = TransitIndex.load(this)
         val newTrains = TrainIndex.load(this)
         synchronized(timetableLock) {
-            transit = newTransit
-            trains = newTrains
+            synchronized(busTimesLock) {
+                transit = newTransit
+                trains = newTrains
+                busTimes = null
+                DataFiles.forgetSource(BusTimetable.ASSET)
+            }
         }
     }
 

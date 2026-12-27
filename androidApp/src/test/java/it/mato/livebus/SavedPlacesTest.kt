@@ -36,6 +36,8 @@ class SavedPlacesTest {
 
         assertEquals(SavedPlaces.NameProblem.TAKEN, places.save(place("  caffe   MULASSANO ", id = "other")))
         assertEquals(SavedPlaces.NameProblem.BLANK, places.save(place("   ", id = "blank")))
+        assertEquals(SavedPlaces.NameProblem.BLANK, places.save(place("...", id = "dots")))
+        assertEquals("... · Via Roma 1", place("...", "Via Roma 1").label)
         assertEquals(1, places.all().size)
     }
 

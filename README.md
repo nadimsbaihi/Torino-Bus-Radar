@@ -9,11 +9,12 @@ with walking, the metro or regional trains, and get directions to your boarding 
 ## Get started
 
 1. Download and install the APK from the latest release.
-2. Allow location access and search for a destination.
+2. Allow location access, or tap From to choose a start, and search for a destination.
 3. Choose a journey, then tap the directions button on a walking step to open it in Google Maps.
 
 Your phone's location is the starting point unless you pick another. The app opens on the map
-each time; your recent destinations wait in the search box, and it remembers whether to include trains.
+each time; your recent destinations wait in the search box, and it remembers whether to include trains
+and whether to walk less. A journey on screen comes back if Android closes the app in the background.
 
 ## Features
 
@@ -23,68 +24,90 @@ each time; your recent destinations wait in the search box, and it remembers whe
   checksum, and hands it to Android, which asks before installing.
 - **Tips to start with.** The first time you open the app, a card at the bottom
   shows what the map answers to: search, tap a bus, tap a stop, press and hold.
-  Tap Got it to put it away. The menu button at the left of the search bar opens
+  Tap Got it to put it away; only then does the app ask for your location. The menu button at the left of the search bar opens
   a side menu that brings it back under How to use, beside your saved places and
   the data credits.
 - **Live bus map.** See GTT vehicles across the city, with positions refreshed
-  every 15 seconds while the app is open. A label under the search bar counts
-  the live buses and says how long ago they were fetched, with a refresh icon: a
+  every 15 seconds while the app is open. A label under the search bar reads "Live",
+  or "Delayed" when most positions are over two minutes old, counts
+  the buses and says how long ago they were fetched, with a refresh icon: a
   tap fetches them again. When GTT's feed fails, it says so in orange and keeps
   the last buses on the map, paler, for up to five minutes. When GTT's positions
   leave buses out, those its trip updates still follow appear as outlines, halfway
   between the last stop they passed and the next one, and the label counts them
   as estimated; journeys can use them too. Select a journey or line to focus the map, or tap a bus
-  to highlight its whole course and the stops it has yet to reach. Zoom buttons
-  sit above the location button until you first zoom with two fingers; then they
-  step aside for good.
-- **What is coming to a stop.** Tap a stop on a highlighted course, or the
-  boarding and exit stops of a journey, to see the next few buses heading there
-  with their line, direction and estimated minutes. The list updates with each
-  refresh while it is open.
+  to highlight its whole course and the stops it has yet to reach, with the other
+  buses of its line. Your dot follows you as you move. Zoom buttons above the
+  location button can be turned off in the side menu.
+- **One line at a time.** Search for a line ("4" or "linea 4"), or tap one of its buses and
+  then Only line 4, to see just its buses and route. A label under the search bar says
+  the map is filtered; its ✕ shows everything again.
+- **What is coming to a stop.** Zoom in and tap any stop, search for one by name or
+  number, or open Stops nearby in the side menu, to see the next few buses heading there
+  with their line, direction and estimated minutes. Metro stations show the timetable's
+  next trains. The list updates with each refresh while it is open. From there you can plan
+  a journey to the stop or bookmark it.
 - **Bus, metro and train journeys.** Find direct trips and connections, including
   bus-to-train and train-to-bus options. Trains include the SFM suburban lines
   (such as the airport and Venaria line), Regionale and Regionale Veloce. The M1
-  metro is always included, even with trains left out. A metro journey shows GTT's
-  current notices about the metro, such as a closure or replacement buses.
+  metro is always included, even with trains left out. A journey shows GTT's
+  current notices about the lines it uses, such as a detour, a closure or replacement buses.
+  Each ride says its line, direction, stop number, how many stops to stay on and about when you get off.
+- **Leave later, or arrive by.** Tap "Leave now" in the journey panel to pick a day and a time to
+  leave at or to arrive by, up to two weeks ahead. Buses, trams, the metro and trains (when included) are then
+  all planned from their timetables, which know nothing of the traffic: check again when you set off.
 - **Changes.** A change to a second bus says when that bus is due and how long you
   wait for it, or "tight change" when it is under a minute or likely to be missed.
 - **Journey steps, out of the way of the map.** Your journey opens in a panel at
   the bottom that says how long it takes, when you arrive and when to leave, with
   the first step (walk, board, get off, walk) in view, so the map stays in view
-  too. Pull the panel up for every step and the leave reminder, or swipe it down to
+  too. The times follow the buses while the panel is open, and the walk shrinks as you go.
+  Once you can no longer make the first ride or a change, the journey is planned again.
+  When no live bus, metro or train fits the trip, the panel goes by the timetable of the buses instead, with times of day
+  and a line that says why: live positions are unavailable, or no live bus fits. It turns back to live buses by itself once
+  positions return or a live bus of the line can be caught. If the timetable has nothing either, it shows the walk, with a button to retry. Pull the panel up for every step and the leave reminder, or swipe it down to
   close it. Pulled up, the search bar turns into From and To, as in map apps,
-  with the other ways to go in one row beneath. When walking there is quicker
+  while the start and the other ways to go stay in one row on the panel. When walking there is quicker
   than any ride, the journey walks, with a button to take transit anyway (and
-  one to walk again). The back button closes things one level at a time: the expanded
-  panel, a highlighted bus, then the journey, before it leaves the app.
+  one to walk again). The back button closes things one level at a time: a bubble on the map, the expanded
+  panel, a highlighted bus or line, then the journey, before it leaves the app.
   The refresh button beside the close button fetches fresh bus positions and
   plans the journey again.
 - **Leave reminder.** Tap "Remind me when to leave" to be told when to set off
   for your bus. The app works out when the bus reaches your stop and how long you
   need to walk there, and notifies you once it is time to go. Choose to be at the
   stop 1, 5 or 10 minutes before the bus; the app remembers your choice. The button
-  is offered only when there is still a while to wait; otherwise the journey just
-  says "leave now". If the bus you planned can no longer be caught with that spare
+  is offered only when there is still a while to wait; otherwise it offers the next bus
+  of the line, or the journey just says "leave now". If the bus you planned can no longer be caught with that spare
   time, the reminder moves to the next one. If a bus leaves without you, you are
-  told when the next one comes and the reminder starts again; once you are on
-  board it ends by itself.
+  told when the next one comes and the reminder starts again. Once you are on
+  board it tells you when to get off that ride, and ends. For a metro or train leaving within
+  two hours, or a bus known only from the timetable, it goes by the timetable. If your bus drops out of the live feed for a moment, the reminder
+  goes by the last time it had before turning to another bus. While a reminder runs without its journey on screen, a label under
+  the search bar opens the journey again or stops it; tapping the notification opens it too.
 - **Leave-by time.** The walk to your boarding stop says when to set off, such
   as "leave in ~3 min", or "leave now" when the bus is about as far away as
   your walk.
-- **Start somewhere else.** Pull a journey's panel up and From reads "My
+- **Start somewhere else.** The first button in the journey panel's row reads "From: My
   location". Tap it to plan from a saved place or any place you search for, tap
-  To to change the destination, or use the arrows to swap start and destination
+  To to change the destination, or use the arrows beside it to swap start and destination
   and plan the way back. The
   journey, the walking estimates and the directions all start from there, and
   the leave reminder is off, since you are not at that start. Closing the
   journey goes back to your location.
 - **Other ways to go.** The app picks the journey that best weighs time against
   walking. When another journey has fewer changes, arrives sooner, or walks less,
-  a button in the row under From and To shows that one instead. Include or exclude regional trains.
+  a button in the panel's row shows that one instead. Include or exclude regional trains, or
+  switch on Less walking to weigh the walk more heavily.
   A ride that takes more than 1.5 times the walk and 15 minutes longer, such as
   tomorrow's first train, is not offered; when no ride is left, the app shows the walk.
 - **Offline search and maps.** Search bundled places, addresses, bus stops,
-  and regional stations without a connection or an API key.
+  and regional stations without a connection or an API key. Zoom in on the
+  offline map to see place labels, including mapped fountains, toilets and bicycle parking;
+  tap one to go there. Results say how far away they are, and stops show the number on their sign.
+  Enter goes to the best match, or leaves the list open when there is no clear one.
+- **On its side.** Turned sideways, or on a tablet, the search bar and the journey keep to one side
+  and the map gets the rest.
 - **Theme and map type.** The app and its offline map follow your phone's dark-mode
   setting, or stay light or dark if you choose so under Theme in the side menu. Map type
   in the same menu switches between the offline map and Esri's satellite photos, with or
@@ -100,20 +123,21 @@ each time; your recent destinations wait in the search box, and it remembers whe
   first in search, and an empty search box lists them, followed by the last few
   places you went to. Each suggestion has an icon for what it is: a saved place,
   a recent one, an address, a GTT stop or a train station. The side menu lists every
-  saved place too. Tap the bookmark again to rename or remove one. Saved and
+  saved place too, with a pencil to rename or remove it, and can clear the recent ones. Saved and
   recent places stay on your phone.
 - **Home-screen shortcuts.** Your first four saved places appear when you press
   and hold the app icon; tap one to plan a journey there.
 - **Go anywhere from the map.** Press and hold on the map to plan a journey to
-  that spot, even where the bundled data has no address. Bookmark it to keep it.
-- **Open locations from other apps.** Share a place from a maps app or a link
-  to Torino Bus Radar and it plans a journey to that spot.
+  that spot, named after the nearest address when there is one. Bookmark it to keep it.
+- **Open locations from other apps.** Share a place from a maps app, a link with
+  coordinates, or an address to Torino Bus Radar and it plans a journey there. A shortened
+  Google Maps or OpenStreetMap link hides its place, so the app asks before looking it up with its maker.
 - **Walking directions.** Open Google Maps
   directions for any walk in the journey: to the boarding stop, between two
   rides, or to the destination. Each walking step has its own directions button,
   and Maps opens only when you tap it.
 - **Shared routes.** Share directions text from another app to find a bus line
-  mentioned in it.
+  mentioned in it and show that line on the map. A number that is no GTT line, as in the name of a shop, is searched for as a place.
 
 ## Coverage and live data
 
@@ -123,7 +147,7 @@ be missing.
 
 Live bus positions require internet and come from GTT. Delayed positions are
 marked, and the app reports feed outages. If most live buses stop matching the
-bundled timetable, which happens when GTT publishes a new one, the app tells you
+bundled timetable, which happens when GTT publishes a new one, the app looks for a newer one and, if there is none, tells you
 once that its data may be out of date and should be updated. The bus, train and metro
 timetables refresh on their own (see below), so this should be rare. **Regional train and metro times are
 scheduled, not live:** GTT and Trenitalia publish no live positions for them. Connections are
@@ -138,13 +162,13 @@ Use JDK 17 and Android SDK 35. Open the project in Android Studio and run the
 `androidApp` configuration, or build from the command line:
 
 ```sh
-./gradlew :androidApp:assembleDebug
+./gradlew :androidApp:assembleGttDebug
 ```
 
 Run the unit tests, build, and Android lint:
 
 ```sh
-./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug :androidApp:lintDebug
+./gradlew :androidApp:testGttDebugUnitTest :androidApp:assembleGttDebug :androidApp:lintGttDebug
 ```
 
 Tests use Robolectric and cover journey planning, location, offline search,
@@ -196,6 +220,11 @@ network behavior, and map interaction.
   more than three hours away are ignored and tomorrow's are only offered by the
   train-only search. Beside the best journey, chips offer the one with fewest changes, the
   soonest, and the one with least walking, when they differ.
+- A journey for later uses the same search, given the bus and tram runs due in the next two hours instead
+  of the live ones; each counts as up to a minute and a half off its timetable, however far ahead it is.
+  To arrive by a time, the search is repeated from up to three hours before, closing in to five minutes on
+  the latest start that still gets there. A metro or train alone may start up to six hours before. The
+  time to leave is the first ride's, less the walk and two minutes in hand.
 - Bus positions older than two minutes are drawn paler (solid, so overlapping buses stay readable);
   positions older than five minutes are excluded. Arrival estimates account
   for the age of the position.
@@ -210,7 +239,7 @@ network behavior, and map interaction.
   whose trip is guessed only after it has been seen moving that way (usually within one or two
   refreshes). GTT's own bearing contradicts the bus's trip for about one bus in ten, so it is not
   enough by itself; until then the marker is a plain circle.
-- The metro's notices come from GTT's alerts feed
+- The notices about lines come from GTT's alerts feed
   (`https://percorsieorari.gtt.to.it/das_gtfsrt/alerts.aspx`). Only notices that last at most
   60 days count; GTT keeps standing bulletins (such as the state of the lifts) up for years.
 
@@ -231,7 +260,9 @@ bus positions are © 5T S.r.l., all rights reserved; the app fetches them live a
 The app reads your location from the phone's location service (Google Play services) to plan
 journeys, measure the distance to buses and, while a leave reminder is on, to work out your walk to
 the stop and to tell whether you got on the bus. The app itself never sends your location anywhere. Requests to GTT,
-and the update check to GitHub, carry no location or identifier. Searching, saved places and recent destinations work offline and
+and the update check to GitHub, carry no location or identifier. A shortened map link you share to
+the app is looked up with its maker (Google or OpenStreetMap) only if you agree each time; the request
+holds the link and nothing else, and the page it leads to is not opened. Searching, saved places and recent destinations work offline and
 are stored only on the phone. Your location leaves the phone only when you choose to open walking
 directions in Google Maps. The app has no accounts, analytics or ads.
 
@@ -244,16 +275,18 @@ other and keeps its saved places and settings:
 - `Torino-Bus-Radar-vX.Y.Z-mato.apk` ("Torino Bus Radar MATO"), which
   also takes bus positions from the MATO website's live feed (unofficial, MQTT over WebSocket at
   `mapi.5t.torino.it/scre`). The website's buses come first, GTT's fill in the ones it lacks, and
-  either feed alone still gives a map when the other fails. Data source in the side menu turns it off.
+  either feed alone still gives a map when the other fails. Data source, under Advanced in the side menu, turns it off.
 
 Build them locally with `./gradlew :androidApp:assembleGttDebug` and `:androidApp:assembleMatoDebug`.
-The in-app updater installs the MATO APK, so the standard app becomes the MATO one at its next
-update; install the standard APK by hand to go back.
+The in-app updater keeps to the APK installed: the standard app updates to the standard one, the
+MATO app to the MATO one. Install the other APK by hand to change over.
 
 ## Publish a release
 
-Push a version tag such as `v0.2.1`. [GitHub Actions](.github/workflows/release.yml)
-runs the tests and lint, builds and signs both APKs, then attaches them to a GitHub
+Push a version tag such as `v0.4.20`, or run the workflow manually from the Actions tab with a
+`vX.Y.Z` version input. [GitHub Actions](.github/workflows/release.yml)
+runs the tests and lint, bundles the newest published timetables (`tools/use_published_data.py`),
+builds and signs both APKs, then attaches them to a GitHub
 Release. Failed validation prevents publishing. Installed copies find the new
 release within about 12 hours, or at once from Check for updates.
 
@@ -292,7 +325,7 @@ bounds, source hashes, and file checksums.
 
 The September 20, 2026 map extract covers latitude 44.941–45.210 and longitude
 7.430–7.929. It includes a 15.1 MB vector map, a 17.2 MB walking graph, and a
-34.9 MB search database with 159,370 OpenStreetMap entries, 4,313 GTT stops, and
+36.7 MB search database with 168,324 OpenStreetMap entries, 4,302 GTT stops, and
 27 train stations. Files are compressed in the APK and copied to
 private, non-backed-up storage on first use.
 
@@ -310,17 +343,17 @@ The builder uses only Python's standard library. Rebuild the search index when
 either GTFS-derived index changes. The offline map, places and walking graph ship
 in the APK only; the app does not download map updates.
 
-**Timetables update without a new APK.** The bus, train and metro indexes below are the copies
+**Timetables update without a new APK.** The bus, bus times, train and metro indexes below are the copies
 bundled in the APK, and also what the app falls back to. The *Timetable data* workflow
-(`.github/workflows/data.yml`) rebuilds all three every night from GTT's and Trenitalia's feeds with
+(`.github/workflows/data.yml`) rebuilds all four every night from GTT's and Trenitalia's feeds with
 the commands below, and when any changed publishes them gzipped, with a `manifest.json` of checksums
 and layout versions (`tools/build_data_release.py`), to the `data` release of this repository (a
 prerelease, so the app's own update check never sees it). Twice a day the app reads the manifest,
 downloads the files that differ from the ones in use, verifies the checksum, parses them, and keeps
-them in its own storage. The app then says the timetables are updated, with a Reload button;
-tapping it reads them in without stopping the app and rebuilds the screen (a journey or highlighted
-bus on screen is dropped, which is why it waits to be tapped), and they are read at every later start.
-Timetables in the side menu shows whether the built-in or downloaded ones are in use, and checks
+them in its own storage. With nothing open on the map it reads them in at once. Otherwise it says
+the timetables are updated, with a Reload button, as reading them in rebuilds the screen (the journey
+is then planned again). They are read at every later start.
+Timetables, under Advanced in the side menu, shows whether the built-in or downloaded ones are in use, and checks
 right away. A file in a layout the installed app does not know is skipped, and one that fails to
 read is dropped for the bundled copy. A new APK drops the downloaded files, as it carries newer ones.
 Stops that GTT adds are drawn and planned with at once but are not found by name in search until the
@@ -331,8 +364,14 @@ The bus index, including the road shapes drawn when a bus is highlighted, comes 
 GTT's GTFS feed (`https://www.gtt.to.it/open_data/gtt_gtfs.zip`):
 
 ```sh
-python3 tools/build_transit_index.py gtt_gtfs.zip androidApp/src/main/assets/transit_index.json
+python3 tools/build_transit_index.py gtt_gtfs.zip androidApp/src/main/assets/transit_index.json \
+  androidApp/src/main/assets/bus_times.json
 ```
+
+The second file, which can be left out, holds when every bus and tram run leaves and how long it takes from
+stop to stop, for journeys planned for later. It names the patterns of the index, so build the two
+together: a pattern whose stops differ between them is not planned with. When the app
+updates its timetables it takes neither of the two if either fails to download.
 
 The index also records, from the timetable's blocks, which run a bus usually does after
 another, so a bus about to finish its line counts as the one coming back from the terminus.
@@ -361,7 +400,7 @@ python3 tools/build_offline_city.py --stations androidApp/src/main/assets/offlin
 
 The metro index comes from the same GTT feed; GTT's live positions do not include the metro, so
 it is planned from its timetable. Runs that keep the same times on different days are merged. The
-feed's timetable ends on January 31, 2027; rebuild before then. Metro stations are already in the
+feed's timetable ends on December 31, 2026; rebuild before then. Metro stations are already in the
 search database as GTT stops.
 
 ```sh

@@ -90,16 +90,19 @@ class WalkGraph private constructor(
 
     /** Search a single short transfer without retaining a city-wide distance array. */
     fun shortWalkMetres(fromLatitude: Double, fromLongitude: Double,
-                        toLatitude: Double, toLongitude: Double): Float? =
-        shortWalk(fromLatitude, fromLongitude, toLatitude, toLongitude, false)?.metres
+                        toLatitude: Double, toLongitude: Double,
+                        maxMetres: Float = MAX_TRANSFER_METRES): Float? =
+        shortWalk(fromLatitude, fromLongitude, toLatitude, toLongitude, false, maxMetres)?.metres
 
     fun shortWalkRoute(fromLatitude: Double, fromLongitude: Double,
-                       toLatitude: Double, toLongitude: Double): Route? =
-        shortWalk(fromLatitude, fromLongitude, toLatitude, toLongitude, true)
+                       toLatitude: Double, toLongitude: Double,
+                       maxMetres: Float = MAX_TRANSFER_METRES): Route? =
+        shortWalk(fromLatitude, fromLongitude, toLatitude, toLongitude, true, maxMetres)
 
     /** A* from one point to another, bounded to a short walk. */
     private fun shortWalk(fromLatitude: Double, fromLongitude: Double,
-                          toLatitude: Double, toLongitude: Double, includePoints: Boolean): Route? {
+                          toLatitude: Double, toLongitude: Double, includePoints: Boolean,
+                          maxMetres: Float): Route? {
         if (fromLatitude == toLatitude && fromLongitude == toLongitude) {
             return Route(0f, if (includePoints) listOf(Point(fromLatitude, fromLongitude)) else emptyList())
         }
@@ -110,7 +113,7 @@ class WalkGraph private constructor(
         }
         val start = snap(fromLatitude, fromLongitude) ?: return null
         val end = snap(toLatitude, toLongitude) ?: return null
-        var bestMetres = MAX_TRANSFER_METRES
+        var bestMetres = maxMetres
         var bestEnd = -1
         var found = false
         start.directTo(end)?.let { along ->
@@ -301,7 +304,7 @@ class WalkGraph private constructor(
         private const val CELL_DEGREES = 0.001
         private const val MAX_SNAP_METRES = 100f
         private const val MAX_ROUTE_METRES = 12_000f
-        private const val MAX_TRANSFER_METRES = 500f
+        internal const val MAX_TRANSFER_METRES = 500f
         // Points this close are crossed directly (a forecourt, a stop's two sides), not via a street.
         private const val DIRECT_WALK_METRES = 30f
         private const val METRES_PER_DEGREE = 111_195.0

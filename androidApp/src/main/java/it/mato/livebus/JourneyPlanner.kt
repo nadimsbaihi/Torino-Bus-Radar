@@ -55,7 +55,9 @@ class JourneyQuery(
     // Vehicles per journey; the journey panel can show two.
     val maxVehicles: Int = 2,
     val requireTrain: Boolean = false,
-    val tracked: List<TrackedVehicle>? = null
+    val tracked: List<TrackedVehicle>? = null,
+    // Journeys that end later than this many seconds from now are left out.
+    val latestArrivalSeconds: Float = Float.POSITIVE_INFINITY
 )
 
 /**
@@ -166,14 +168,17 @@ class JourneyPlanner(private val buses: TransitIndex, private val trains: TrainI
             }.mapTo(HashSet()) { it.id }
             if (connecting.isEmpty()) return
             val today = now.toLocalDate()
-            val secondsToday = now.hour * 3600 + now.minute * 60 + now.second
-            // A run after midnight still belongs to yesterday's timetable.
-            for (dayOffset in -1..0) {
-                val nowInServiceDay = secondsToday - dayOffset * SECONDS_PER_DAY
-                for (trip in trains.tripsOn(today.plusDays(dayOffset.toLong()))) {
+            val nowEpoch = TrainIndex.epochSeconds(now)
+            // A run after midnight still belongs to yesterday's timetable, and late in the evening
+            // tomorrow's first ones are near enough to change to.
+            for (dayOffset in -1..1) {
+                val serviceDate = today.plusDays(dayOffset.toLong())
+                val nowInServiceDay = (nowEpoch - TrainIndex.serviceDayOriginEpochSeconds(serviceDate)).toInt()
+                for (trip in trains.tripsOn(serviceDate)) {
                     if (trip.stops.none { it.id in connecting }) continue
                     val begin = trip.stops.indexOfFirst { it.departureSeconds >= nowInServiceDay }
                     if (begin < 0 || begin >= trip.stops.lastIndex) continue
+                    if (trip.stops[begin].departureSeconds - nowInServiceDay > RoundPlanner.MAX_HORIZON_SECONDS) continue
                     val stops = trip.stops.subList(begin, trip.stops.size)
                     val arrive = FloatArray(stops.size) { (stops[it].arrivalSeconds - nowInServiceDay).toFloat() }
                     val depart = FloatArray(stops.size) { (stops[it].departureSeconds - nowInServiceDay).toFloat() }
@@ -216,7 +221,7 @@ class JourneyPlanner(private val buses: TransitIndex, private val trains: TrainI
             return PlanRequest(count, trips, ::footpathsFrom, originWalk, destinationWalk, initial,
                 query.walkingPreference.extraWalkingWeight, query.maxVehicles,
                 if (withTrains) 1 else 0, query.requireTrain, query.earliestStartSeconds,
-                query.maxDestinationWalkMetres)
+                query.maxDestinationWalkMetres, query.latestArrivalSeconds)
         }
 
         private fun footpathsFrom(index: Int): List<Footpath> = footpathCache.getOrPut(index) {
@@ -396,11 +401,10 @@ class JourneyPlanner(private val buses: TransitIndex, private val trains: TrainI
         return straight(lat1, lon1, lat2, lon2) <= metres
     }
 
-    private companion object {
+    internal companion object {
         // A bus stop this near a station is a place to change between bus and train.
         const val STATION_LINK_METRES = 500f
         // ... if the streets agree it is not much further than that.
         const val STATION_WALK_METRES = 750f
-        const val SECONDS_PER_DAY = 86_400
     }
 }

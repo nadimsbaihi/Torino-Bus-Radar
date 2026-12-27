@@ -27,6 +27,8 @@ object Reliability {
     private const val MISS_COST_SECONDS = 420f
     // A bus that has to finish one run and start another is less certain than one already on its way.
     const val TURNAROUND_EXTRA_SECONDS = 60f
+    // How far a bus is usually off its timetable, however long before one asks.
+    const val SCHEDULE_SECONDS = 90f
 
     /** Standard deviation, in seconds, of when a bus [etaSeconds] away (from a [ageSeconds]-old fix) arrives. */
     fun arrivalSigma(etaSeconds: Float, ageSeconds: Float, extraSeconds: Float = 0f): Float {

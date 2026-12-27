@@ -222,4 +222,20 @@ class RoundPlannerTest {
             assertEquals(10, checks)
         }
     }
+
+    @Test fun leastWalkingTransferSurvivesBeyondDirectRelaxSlack() {
+        // Direct bus walks 1500 m (1250 s, 1437.5 s with slack) and finishes at 1550 s.
+        val direct = trip(intArrayOf(1, 3), floats(1_500f, 1_550f), route = "d")
+        // Transfer saves 1400 m of walking, exiting bus 1 at 1700 s (> 1550 + 120 s old RELAX_SLACK).
+        val first = trip(intArrayOf(0, 2), floats(100f, 1_700f), route = "a")
+        val second = trip(intArrayOf(2, 4), floats(1_750f, 1_850f), route = "b")
+        val choices = plan(request(5, listOf(direct, first, second),
+            origin = mapOf(0 to 0f, 1 to 1_500f),
+            destination = mapOf(3 to 0f, 4 to 100f),
+            initial = 5_000f, weight = 0f))
+        assertEquals(1_550f, choices.first().journey.totalSeconds, 0.01f)
+        val leastWalk = choices.firstOrNull { it.reason == OptionReason.LEAST_WALKING }
+        assertNotNull(leastWalk)
+        assertEquals(100f, leastWalk!!.journey.walkingMetres, 0.01f)
+    }
 }

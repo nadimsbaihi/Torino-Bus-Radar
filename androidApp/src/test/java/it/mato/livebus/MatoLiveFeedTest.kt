@@ -81,4 +81,16 @@ class MatoLiveFeedTest {
         feed.receive(packet.copyOfRange(9, packet.size))
         assertEquals(listOf("9468U"), feed.vehicles().map { it.id })
     }
+
+    @Test fun malformedMqttFramesDoNotCrashOrHang() {
+        val feed = feed()
+        // Five continuation bytes (> 4-byte MQTT remaining length limit).
+        feed.receive(byteArrayOf(0x30, 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x01))
+        // Truncated PUBLISH packet with length = 1 and with topicLength larger than body.
+        feed.receive(byteArrayOf(0x30, 0x01, 0x00))
+        feed.receive(byteArrayOf(0x30, 0x03, 0x00, 0x40, 0x41))
+        // Valid packet afterwards still parses cleanly.
+        feed.receive(publish("/4/9473", "[45.08,7.69,90,10,28518779,1,621]", retained = false))
+        assertEquals(listOf("9473U"), feed.vehicles().map { it.id })
+    }
 }

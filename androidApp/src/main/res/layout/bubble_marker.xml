@@ -43,4 +43,14 @@
         android:layout_marginTop="4dp"
         android:textColor="@color/bubble_muted"
         android:textSize="13sp" />
+
+    <!-- For a bus only: leave just its line on the map, or bring the others back. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/bubbleLine"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_gravity="end"
+        android:textColor="@color/bubble_accent"
+        android:visibility="gone" />
 </LinearLayout>

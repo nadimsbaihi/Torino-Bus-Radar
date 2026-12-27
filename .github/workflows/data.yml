@@ -16,6 +16,7 @@ concurrency:
 jobs:
   data:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -27,14 +28,15 @@ jobs:
       - name: Download the feeds
         run: |
           mkdir -p build/feeds
-          curl -fsSL --retry 3 -o build/feeds/gtt_gtfs.zip https://www.gtt.to.it/open_data/gtt_gtfs.zip
-          curl -fsSL --retry 3 -o build/feeds/gtfs-trenitalia.zip \
+          curl -fsSL --retry 3 --max-time 120 -o build/feeds/gtt_gtfs.zip https://www.gtt.to.it/open_data/gtt_gtfs.zip
+          curl -fsSL --retry 3 --max-time 120 -o build/feeds/gtfs-trenitalia.zip \
             https://github.com/deryclem/trenitalia-gtfs/raw/main/gtfs-trenitalia.zip
 
       - name: Build the indexes
         run: |
           mkdir -p build/indexes
-          python3 tools/build_transit_index.py build/feeds/gtt_gtfs.zip build/indexes/transit_index.json
+          python3 tools/build_transit_index.py build/feeds/gtt_gtfs.zip build/indexes/transit_index.json \
+            build/indexes/bus_times.json
           python3 tools/build_train_index.py --metro build/feeds/gtt_gtfs.zip build/indexes/gtt_metro_index.json
           python3 tools/build_train_index.py build/feeds/gtfs-trenitalia.zip \
             build/indexes/trenitalia_rail_index.json 44.92,7.41,45.23,7.95
@@ -56,4 +58,6 @@ jobs:
           gh release view data >/dev/null 2>&1 || gh release create data --prerelease \
             --title "Timetable data" \
             --notes "Rebuilt daily from GTT's and Trenitalia's GTFS feeds. Read by the app; not an app release."
-          gh release upload data build/release/* --clobber
+          # The manifest last: an app that reads it meanwhile must find the files it lists.
+          gh release upload data build/release/*.json.gz --clobber
+          gh release upload data build/release/manifest.json --clobber

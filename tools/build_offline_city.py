@@ -14,7 +14,9 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import re
+import shutil
 import sqlite3
 import struct
 import sys
@@ -28,6 +30,39 @@ def normalize(value):
     text = unicodedata.normalize('NFD', value).lower()
     text = ''.join(c for c in text if unicodedata.category(c) != 'Mn')
     return ' '.join(re.findall(r'[^\W_]+', text))
+
+
+def mapped_name(tags):
+    return next((tags[k] for k in ('name', 'name:it', 'official_name', 'brand', 'short_name', 'alt_name')
+                 if tags.get(k)), None)
+
+
+# The only unnamed amenities worth finding: an Italian label, and what to search for in English.
+AMENITY_NAMES = {
+    'drinking_water': ('Fontanella', 'Drinking water'),
+    'bicycle_parking': ('Parcheggio biciclette', 'Bicycle parking'),
+    'toilets': ('Bagni pubblici', 'Toilets WC'),
+}
+
+
+PLACE_TAGS = ('amenity', 'shop', 'tourism', 'leisure', 'office', 'railway', 'public_transport', 'place', 'historic')
+NAME_LANG = re.compile(r'name:[a-z]{2,3}(?:-[A-Za-z0-9]+)*')
+
+
+def is_place(tags):
+    return any(k in tags for k in PLACE_TAGS)
+
+
+def destination(element, tags):
+    """Whether a named element that is no kind of business or sight is still somewhere to go."""
+    if ('power' in tags or 'barrier' in tags or 'enforcement' in tags or
+            tags.get('man_made') == 'surveillance' or
+            (element == 'way' and 'waterway' in tags) or
+            (element == 'node' and 'highway' in tags)):
+        return False
+    if ('indoor' in tags or 'room' in tags) and 'building' not in tags:
+        return False
+    return not any(k.startswith(('disused:', 'abandoned:', 'demolished:', 'was:')) for k in tags)
 
 
 TRAIN_SOURCE = 'Trenitalia rail GTFS stations'
@@ -60,37 +95,55 @@ def notice(source_note):
             'App code libraries and their licences: in the app, tap the map credit, then Open-source licences.\n')
 
 
+def _atomic_write_text(path, text):
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(text, encoding='utf-8')
+    os.replace(temporary, path)
+
+
 def refresh_stations(output, train_index):
     """Swaps the train stations of a built search database for those of [train_index]."""
     output, train_index = Path(output), Path(train_index)
-    manifest = json.loads((output / 'manifest.json').read_text())
-    database = sqlite3.connect(output / 'places.sqlite')
-    stale = [row[0] for row in database.execute("SELECT id FROM places WHERE kind = 'train_station'")]
-    database.executemany('DELETE FROM search WHERE rowid = ?', [(i,) for i in stale])
-    database.execute("DELETE FROM places WHERE kind = 'train_station'")
-    next_id = database.execute('SELECT COALESCE(MAX(id), 0) FROM places').fetchone()[0]
-    seen = set()
-    for name, lat, lon in station_rows(train_index, manifest['bounds']):
-        key = (normalize(name), round(lat, 4), round(lon, 4))
-        if key in seen:
-            continue
-        seen.add(key)
-        next_id += 1
-        database.execute('INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (next_id, name, f'{name} · {TRAIN_LABEL}', normalize(name), '',
-                          'train_station', lat, lon))
-        database.execute('INSERT INTO search(rowid, tokens) VALUES (?, ?)',
-                         (next_id, normalize(f'{name} Torino')))
-    database.execute("INSERT INTO search(search) VALUES ('optimize')")
-    database.commit()
-    database.execute('VACUUM')
-    database.close()
+    manifest = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
+    database_file = output / 'places.sqlite'
+    temporary = output / 'places.sqlite.tmp'
+    temporary.unlink(missing_ok=True)
+    shutil.copy2(database_file, temporary)
+    try:
+        database = sqlite3.connect(temporary)
+        try:
+            stale = [row[0] for row in database.execute("SELECT id FROM places WHERE kind = 'train_station'")]
+            database.executemany('DELETE FROM search WHERE rowid = ?', [(i,) for i in stale])
+            database.execute("DELETE FROM places WHERE kind = 'train_station'")
+            next_id = database.execute('SELECT COALESCE(MAX(id), 0) FROM places').fetchone()[0]
+            seen = set()
+            for name, lat, lon in station_rows(train_index, manifest['bounds']):
+                if not name:
+                    continue
+                key = (normalize(name), round(lat, 4), round(lon, 4))
+                if key in seen:
+                    continue
+                seen.add(key)
+                next_id += 1
+                database.execute('INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                                 (next_id, name, f'{name} · {TRAIN_LABEL}', normalize(name), '',
+                                  'train_station', lat, lon))
+                database.execute('INSERT INTO search(rowid, tokens) VALUES (?, ?)',
+                                 (next_id, normalize(f'{name} Torino')))
+            database.execute("INSERT INTO search(search) VALUES ('optimize')")
+            database.commit()
+            database.execute('VACUUM')
+        finally:
+            database.close()
+        os.replace(temporary, database_file)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
     sources = {name: count for name, count in manifest['searchSources'].items()
-               if 'rail' not in name.lower()}
+               if name != TRAIN_SOURCE and 'rail' not in name.lower()}
     sources[TRAIN_SOURCE] = len(seen)
     manifest['searchSources'] = sources
     manifest['places'] = sum(sources.values())
-    database_file = output / 'places.sqlite'
     manifest['files']['places.sqlite'] = {
         'bytes': database_file.stat().st_size,
         'sha256': hashlib.sha256(database_file.read_bytes()).hexdigest()}
@@ -98,12 +151,12 @@ def refresh_stations(output, train_index):
               if name not in ('trenitalia_rail_index.json', train_index.name)}
     hashes[train_index.name] = hashlib.sha256(train_index.read_bytes()).hexdigest()
     manifest['sourceSha256'] = hashes
-    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    text = (output / 'NOTICE.txt').read_text()
+    _atomic_write_text(output / 'manifest.json', json.dumps(manifest, indent=2) + '\n')
+    text = (output / 'NOTICE.txt').read_text(encoding='utf-8')
     start = text.index('Regional train stations:') if 'Regional train stations:' in text \
         else text.index('Train stations:')
     end = text.index('Builder:')
-    (output / 'NOTICE.txt').write_text(text[:start] + TRAIN_NOTICE + text[end:])
+    _atomic_write_text(output / 'NOTICE.txt', text[:start] + TRAIN_NOTICE + text[end:])
     print(json.dumps(manifest['searchSources'], indent=2))
 
 
@@ -292,12 +345,15 @@ def build(source, output, transit_index, train_index):
             name_key TEXT NOT NULL, address_key TEXT NOT NULL,
             kind TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL
         );
+        CREATE INDEX places_lat_lon ON places(lat, lon);
         CREATE VIRTUAL TABLE search USING fts4(tokens);
     ''')
     nodes = {}
     streets = {}
     settlements = []
     way_boxes = {}
+    relation_boxes = {}
+    sites = []
     walk_ways = []
     seen = set()
     bounds = None
@@ -322,8 +378,9 @@ def build(source, output, transit_index, train_index):
         seen.add(key)
         # These extracts contain several municipalities, so don't label every
         # untagged point "Torino". Search the city's name without inventing an address.
-        tokens = normalize(' '.join([name, address, city, 'Torino', tags.get('alt_name', ''),
-                                     tags.get('short_name', ''), tags.get('brand', '')]))
+        aliases = [value for tag, value in tags.items() if NAME_LANG.fullmatch(tag) or tag in
+                   ('alt_name', 'short_name', 'official_name', 'brand', 'operator')]
+        tokens = normalize(' '.join([name, address, city, 'Torino', *aliases]))
         count += 1
         database.execute('INSERT INTO places VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                          (count, name, label, normalize(name), normalize(address), kind, lat, lon))
@@ -350,12 +407,10 @@ def build(source, output, transit_index, train_index):
                         element.clear(); root.clear(); continue
                     if pedestrian_way(tags):
                         walk_ways.append(refs)
-                    # Relations only know their members by id: keep the extent of the ways
-                    # that can be parts of one (buildings and streets are never outlines).
-                    if 'highway' not in tags and 'building' not in tags:
-                        way_boxes[int(element.attrib['id'])] = (
-                            min(p[0] for p in points), max(p[0] for p in points),
-                            min(p[1] for p in points), max(p[1] for p in points))
+                    # A named area can take its outline from ways with tags of their own.
+                    way_boxes[int(element.attrib['id'])] = (
+                        min(p[0] for p in points), max(p[0] for p in points),
+                        min(p[1] for p in points), max(p[1] for p in points))
                     lat, lon = representative_point(refs, points, tags)
                 elif tags.get('type') == 'multipolygon':
                     # Parks, hospitals and the like are often relations of untagged ways.
@@ -364,24 +419,73 @@ def build(source, output, transit_index, train_index):
                              and int(m.attrib['ref']) in way_boxes]
                     if not boxes:
                         element.clear(); root.clear(); continue
-                    lat = (min(b[0] for b in boxes) + max(b[1] for b in boxes)) / 2
-                    lon = (min(b[2] for b in boxes) + max(b[3] for b in boxes)) / 2
+                    box = (min(b[0] for b in boxes), max(b[1] for b in boxes),
+                           min(b[2] for b in boxes), max(b[3] for b in boxes))
+                    relation_boxes[int(element.attrib['id'])] = box
+                    lat, lon = (box[0] + box[1]) / 2, (box[2] + box[3]) / 2
                 else:
+                    if tags.get('type') in ('site', 'building'):
+                        sites.append((int(element.attrib['id']), tags,
+                                      [dict(member.attrib) for member in element.findall('member')]))
                     element.clear(); root.clear(); continue
                 if tags.get('addr:street') and tags.get('addr:housenumber'):
                     add(tags, lat, lon, 'address')
-                if tags.get('name'):
+                name = mapped_name(tags)
+                if name:
                     if 'highway' in tags and element.tag == 'way':
                         # Fragments of a street; grouped into streets once all are known.
-                        streets.setdefault((tags['name'], tags.get('addr:city', '')), []).append(
-                            (lat, lon, tags))
-                    elif any(k in tags for k in ('amenity', 'shop', 'tourism', 'leisure', 'office',
-                                                 'railway', 'public_transport', 'place', 'historic')):
-                        add(tags, lat, lon, 'place')
+                        streets.setdefault((name, tags.get('addr:city', '')), []).append(
+                            (lat, lon, {**tags, 'name': name}))
+                    elif is_place(tags):
+                        add(tags, lat, lon, 'place', name)
+                    elif destination(element.tag, tags):
+                        # Other named features are searchable at lower priority.
+                        add(tags, lat, lon, 'feature', name)
                     if element.tag == 'node' and tags.get('place') in SETTLEMENTS:
-                        settlements.append((tags['name'], lat, lon))
+                        settlements.append((name, lat, lon))
+                elif tags.get('amenity') in AMENITY_NAMES:
+                    label, alias = AMENITY_NAMES[tags['amenity']]
+                    add({**tags, 'alt_name': alias}, lat, lon, 'amenity', label)
                 element.clear()
                 root.clear()
+    # Building relations first so a parent site relation can resolve nested building members.
+    sites.sort(key=lambda item: item[1].get('type') != 'building')
+    for rel_id, tags, members in sites:
+        labels = []
+        outlines = []
+        points = []
+        member_boxes = []
+        for member in members:
+            ref, role = int(member['ref']), member.get('role', '')
+            if member['type'] == 'node' and ref in nodes:
+                point = nodes[ref]
+                member_boxes.append((point[0], point[0], point[1], point[1]))
+            else:
+                boxes = relation_boxes if member['type'] == 'relation' else way_boxes
+                box = boxes.get(ref) if member['type'] != 'node' else None
+                if box is None:
+                    continue
+                member_boxes.append(box)
+                point = ((box[0] + box[1]) / 2, (box[2] + box[3]) / 2)
+            if role == 'label':
+                labels.append(point)
+            elif role == 'outline':
+                outlines.append(point)
+            else:
+                points.append(point)
+        if member_boxes:
+            relation_boxes[rel_id] = (
+                min(b[0] for b in member_boxes), max(b[1] for b in member_boxes),
+                min(b[2] for b in member_boxes), max(b[3] for b in member_boxes))
+        name = mapped_name(tags)
+        candidates = labels or outlines or points
+        if name and candidates:
+            centre = tuple(sum(axis) / len(candidates) for axis in zip(*candidates))
+            lat, lon = min(candidates, key=lambda point: walk_metres(centre, point))
+            if is_place(tags):
+                add(tags, lat, lon, 'place', name)
+            elif destination('relation', tags):
+                add(tags, lat, lon, 'feature', name)
     # The extract holds several municipalities and street ways rarely say which they are in,
     # so a name can mean several streets: one result each, told apart by the nearest town.
     by_name = {}

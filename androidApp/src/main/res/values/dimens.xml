@@ -5,4 +5,11 @@
     <dimen name="journey_peek_margin">8dp</dimen>
     <!-- The search bar's corners, shared with the suggestions that hang from it. -->
     <dimen name="search_bar_radius">16dp</dimen>
+    <!-- The search bar and the journey panel: as wide as the screen (match_parent) while it is narrow. -->
+    <dimen name="panel_width">-1px</dimen>
+    <!-- Where the map credits start: past the panels when those stand beside the map. -->
+    <dimen name="attribution_start">4dp</dimen>
+    <!-- What a message needs above a card, and how high it floats when it has to go over one. -->
+    <dimen name="snackbar_room">72dp</dimen>
+    <dimen name="snackbar_over_card">16dp</dimen>
 </resources>

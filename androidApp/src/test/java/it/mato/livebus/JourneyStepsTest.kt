@@ -1,5 +1,6 @@
 package it.mato.livebus
 
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -15,11 +16,14 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], application = MatoApplication::class)
 class JourneyStepsTest {
     private val context = RuntimeEnvironment.getApplication()
-    private val board = TransitStop("board", "Via Roma", 45.07, 7.68)
+    private val board = TransitStop("board", "Via Roma", 45.07, 7.68, code = "3204")
     private val exit = TransitStop("exit", "Piazza Castello", 45.08, 7.69)
     private val pattern = TransitPattern("p", "r4", "4", "Falchera", "0", setOf("trip"), listOf(board, exit))
     private val vehicle = LiveVehicle("v", "r4", "trip", board.latitude, board.longitude, null,
         System.currentTimeMillis() / 1000)
+
+    // 900 s in all less 120 m on foot: a single ride ends 800 s from now, at 09:13.
+    private val nine = LocalTime.of(9, 0)
 
     private fun bus(
         walk: Float = 250f,
@@ -46,12 +50,12 @@ class JourneyStepsTest {
     private fun noteTexts(guide: JourneyGuide) = guide.notes.map { it.text }
 
     @Test fun aBusJourneyReadsWalkBoardRideWalk() {
-        val guide = JourneySteps.forBus(context, bus())
+        val guide = JourneySteps.forBus(context, bus(), now = nine)
 
         assertEquals(listOf(
             "250 m → Via Roma | leave now",
-            "Bus 4 | ~4 min",
-            "Piazza Castello",
+            "Bus 4 → Falchera | Stop 3204 · ~4 min",
+            "Piazza Castello | 3 stops · ~09:13",
             "120 m → destination"
         ), lines(guide))
         assertEquals(listOf(StepKind.WALK, StepKind.BUS, StepKind.BUS, StepKind.WALK), guide.steps.map { it.kind })
@@ -59,7 +63,7 @@ class JourneyStepsTest {
     }
 
     @Test fun theFirstWalkStartsWhereTheJourneyDoesAndTheLastStartsAtTheExit() {
-        val guide = JourneySteps.forBus(context, bus())
+        val guide = JourneySteps.forBus(context, bus(), now = nine)
 
         val first = guide.steps.first()
         assertEquals(board.latitude, first.target!!.latitude, 1e-9)
@@ -76,7 +80,7 @@ class JourneyStepsTest {
         val secondExit = TransitStop("y", "Piazza Statuto", 45.09, 7.7)
         val second = TransitPattern("p2", "r9", "9", "Nord", "0", emptySet(), listOf(next, secondExit))
         val leg = JourneyLeg(second, vehicle, next, secondExit, 1)
-        val walk = JourneySteps.forBus(context, bus(leg = leg, transfer = transfer, transferWalk = 80f))
+        val walk = JourneySteps.forBus(context, bus(leg = leg, transfer = transfer, transferWalk = 80f), now = nine)
             .steps.first { it.text == "80 m → Corso Vittorio Nord" }
 
         assertEquals(transfer.latitude, walk.origin!!.latitude, 1e-9)
@@ -87,7 +91,7 @@ class JourneyStepsTest {
         // 600 s until the bus, 300 m (250 s) to walk: set off in about 5 minutes.
         assertEquals("leave in ~5 min", JourneySteps.leaveBy(context, bus(walk = 300f, eta = 600f)))
         assertEquals("300 m → Via Roma | leave in ~5 min",
-            lines(JourneySteps.forBus(context, bus(walk = 300f, eta = 600f))).first())
+            lines(JourneySteps.forBus(context, bus(walk = 300f, eta = 600f), now = nine)).first())
     }
 
     @Test fun leaveNowWhenTheWalkTakesAsLongAsTheBusDoes() {
@@ -96,9 +100,22 @@ class JourneyStepsTest {
     }
 
     @Test fun aNegligibleWalkIsNotAStep() {
-        val guide = JourneySteps.forBus(context, bus(walk = 5f, lastWalk = 0f))
+        val guide = JourneySteps.forBus(context, bus(walk = 5f, lastWalk = 0f), now = nine)
 
-        assertEquals(listOf("Bus 4 | ~4 min · leave in ~4 min", "Piazza Castello"), lines(guide))
+        // At the stop already: which one it is still matters, when to leave for it does not.
+        assertEquals(listOf("Bus 4 → Falchera | Via Roma · Stop 3204 · ~4 min", "Piazza Castello | 3 stops · ~09:15"), lines(guide))
+    }
+
+    @Test fun aTramIsCalledATram() {
+        val byNumber = JourneySteps.forBus(context, bus().copy(vehicle = vehicle.copy(id = "5038U")), now = nine)
+        assertTrue(texts(byNumber).toString(), "Tram 4 → Falchera" in texts(byNumber))
+        val byLine = JourneySteps.forBus(context, bus(), isTram = { true }, now = nine)
+        assertTrue(texts(byLine).toString(), "Tram 4 → Falchera" in texts(byLine))
+    }
+
+    @Test fun oneStopIsNotOneStops() {
+        val guide = JourneySteps.forBus(context, bus().copy(stopCount = 1), now = nine)
+        assertEquals("1 stop · ~09:13", guide.steps.single { it.getOff }.detail)
     }
 
     @Test fun aTransferAddsTheChangeAndTheSecondRide() {
@@ -107,15 +124,15 @@ class JourneyStepsTest {
         val second = TransitPattern("p2", "r9", "9", "Nord", "0", emptySet(), listOf(transfer, secondExit))
         // The 9 reaches the change in 12 min; the rider is there 3 min before it.
         val leg = JourneyLeg(second, vehicle, transfer, secondExit, 2, boardingEtaSeconds = 700f, waitSeconds = 190f)
-        val guide = JourneySteps.forBus(context, bus(leg = leg, transfer = transfer, transferWalk = 80f))
+        val guide = JourneySteps.forBus(context, bus(leg = leg, transfer = transfer, transferWalk = 80f), now = nine)
 
         assertEquals(listOf(
             "250 m → Via Roma | leave now",
-            "Bus 4 | ~4 min",
-            "Corso Vittorio",
+            "Bus 4 → Falchera | Stop 3204 · ~4 min",
+            "Corso Vittorio | 3 stops · ~09:07",
             "80 m → Corso Vittorio",
-            "Bus 9 · Corso Vittorio | ~12 min · wait ~3 min",
-            "Piazza Statuto",
+            "Bus 9 → Nord | ~12 min · wait ~3 min",
+            "Piazza Statuto | 2 stops · ~09:13",
             "120 m → destination"
         ), lines(guide))
     }
@@ -127,22 +144,22 @@ class JourneyStepsTest {
         fun changeLine(waitSeconds: Float, chance: Float): String {
             val leg = JourneyLeg(second, vehicle, transfer, secondExit, 2,
                 boardingEtaSeconds = 700f, waitSeconds = waitSeconds)
-            val guide = JourneySteps.forBus(context, bus(leg = leg, transfer = transfer).copy(transferChance = chance))
+            val guide = JourneySteps.forBus(context, bus(leg = leg, transfer = transfer).copy(transferChance = chance), now = nine)
             return lines(guide).single { it.startsWith("Bus 9") }
         }
 
         // Plenty of time on paper, but the buses are too uncertain to count on it.
-        assertEquals("Bus 9 · Corso Vittorio | ~12 min · tight change", changeLine(240f, 0.6f))
+        assertEquals("Bus 9 → Nord | ~12 min · tight change", changeLine(240f, 0.6f))
         // Likely enough, but under a minute to spare.
-        assertEquals("Bus 9 · Corso Vittorio | ~12 min · tight change", changeLine(40f, 0.9f))
-        assertEquals("Bus 9 · Corso Vittorio | ~12 min · wait ~4 min", changeLine(240f, 0.9f))
+        assertEquals("Bus 9 → Nord | ~12 min · tight change", changeLine(40f, 0.9f))
+        assertEquals("Bus 9 → Nord | ~12 min · wait ~4 min", changeLine(240f, 0.9f))
     }
 
     @Test fun anOldPositionBecomesANoteButAnEstimatedDirectionDoesNot() {
         // Far enough from a minute boundary that the clock ticking mid-test cannot change the label.
         // A trip the timetable does not know means the direction is a guess; riders need not hear that.
         val stale = vehicle.copy(tripId = "other", timestampSeconds = System.currentTimeMillis() / 1000 - 250)
-        val guide = JourneySteps.forBus(context, bus().copy(vehicle = stale))
+        val guide = JourneySteps.forBus(context, bus().copy(vehicle = stale), now = nine)
 
         assertEquals(listOf("Position 5 min ago"), noteTexts(guide))
         assertEquals(listOf(R.drawable.ic_schedule), guide.notes.map { it.icon })
@@ -192,12 +209,12 @@ class JourneyStepsTest {
 
     @Test fun busThenTrainWalksBetweenTheTwoStops() {
         val guide = JourneySteps.forMixed(context,
-            MixedJourney(bus(lastWalk = 150f), train(walk = 0f), busFirst = true, estimatedTotalSeconds = 3_000f))
+            MixedJourney(bus(lastWalk = 150f), train(walk = 0f), busFirst = true, estimatedTotalSeconds = 3_000f), now = nine)
 
         assertEquals(listOf(
             "250 m → Via Roma | leave now",
-            "Bus 4 | ~4 min",
-            "Piazza Castello",
+            "Bus 4 → Falchera | Stop 3204 · ~4 min",
+            "Piazza Castello | 3 stops · ~09:12",
             "150 m → Torino Porta Susa",
             "R 2121 → Chieri | 09:30",
             "Chieri | 09:42",
@@ -209,17 +226,18 @@ class JourneyStepsTest {
         assertTrue(noteTexts(guide).none { it.contains("Timetable") })
     }
 
-    @Test fun trainThenBusDoesNotPromiseABusArrivalTime() {
+    @Test fun trainThenBusGivesTheBusByTheClock() {
         val guide = JourneySteps.forMixed(context,
-            MixedJourney(bus(walk = 200f), train(lastWalk = 0f), busFirst = false, estimatedTotalSeconds = 3_000f))
+            MixedJourney(bus(walk = 200f), train(lastWalk = 0f), busFirst = false, estimatedTotalSeconds = 3_000f),
+            now = LocalTime.of(9, 40))
 
         assertEquals(listOf(
             "300 m → Torino Porta Susa",
             "R 2121 → Chieri | 09:30",
             "Chieri | 09:42",
             "200 m → Via Roma",
-            "Bus 4",
-            "Piazza Castello",
+            "Bus 4 → Falchera | Stop 3204 · ~09:44",
+            "Piazza Castello | 3 stops · ~09:53",
             "120 m → destination"
         ), lines(guide))
         // Directions lead to where the rider starts, the train station.
@@ -236,9 +254,10 @@ class JourneyStepsTest {
     }
 
     @Test @Config(qualifiers = "it") fun stepsAreInItalian() {
-        val guide = JourneySteps.forBus(context, bus())
+        val guide = JourneySteps.forBus(context, bus(), now = nine)
 
-        assertEquals(listOf("250 m → Via Roma | parti ora", "Bus 4 | ~4 min", "Piazza Castello",
+        assertEquals(listOf("250 m → Via Roma | parti ora", "Bus 4 → Falchera | Fermata 3204 · ~4 min",
+            "Piazza Castello | 3 fermate · ~09:13",
             "120 m → arrivo"), lines(guide))
     }
 

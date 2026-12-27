@@ -101,39 +101,47 @@ def main(source, output, area=None, metro=False):
             row["stop_id"]: {
                 "id": row["stop_id"],
                 "name": readable(FULL_NAMES.get(row["stop_name"].strip(), row["stop_name"].strip())),
-                "lat": round(float(row["stop_lat"]), 6),
-                "lon": round(float(row["stop_lon"]), 6),
+                "lat": round(float(row["stop_lat"].strip()), 6),
+                "lon": round(float(row["stop_lon"].strip()), 6),
             }
             for row in rows(archive, "stops.txt")
-            if row["stop_lat"] and row["stop_lon"]
+            if row.get("stop_lat", "").strip() and row.get("stop_lon", "").strip()
         }
-        trips = {row["trip_id"]: row for row in rows(archive, "trips.txt")}
+        kept_trips = {}
+        for row in rows(archive, "trips.txt"):
+            route = routes.get(row.get("route_id"), {})
+            if metro:
+                if route.get("route_type", "").strip() != "1":
+                    continue
+                category = "METRO"
+            else:
+                if route.get("route_type", "2").strip() == "3":
+                    continue
+                category = category_of(row, route)
+                if category in LONG_DISTANCE:
+                    continue
+            kept_trips[row["trip_id"]] = (row, route, category)
         active_dates = service_dates(archive)
 
         times = defaultdict(list)
         for row in rows(archive, "stop_times.txt"):
+            trip_id = row["trip_id"]
+            if trip_id not in kept_trips:
+                continue
             stop = stops.get(row["stop_id"])
-            if stop:
-                times[row["trip_id"]].append((
-                    int(row["stop_sequence"]),
-                    stop,
-                    seconds(row["arrival_time"]),
-                    seconds(row["departure_time"]),
-                ))
+            arrival_text = (row.get("arrival_time") or "").strip()
+            departure_text = (row.get("departure_time") or "").strip()
+            if not stop or not arrival_text or not departure_text:
+                continue
+            times[trip_id].append((
+                int(row["stop_sequence"]),
+                stop,
+                seconds(arrival_text),
+                seconds(departure_text),
+            ))
 
         output_trips = []
-        for trip_id, trip in trips.items():
-            route = routes.get(trip.get("route_id"), {})
-            if metro:
-                if route.get("route_type") != "1":
-                    continue
-                category = "METRO"
-            else:
-                if route.get("route_type", "2") == "3":
-                    continue
-                category = category_of(trip, route)
-                if category in LONG_DISTANCE:
-                    continue
+        for trip_id, (trip, route, category) in kept_trips.items():
             all_times = sorted(times[trip_id], key=lambda entry: entry[0])
             stop_times = [entry for entry in all_times if inside(entry[1])]
             dates = active_dates.get(trip["service_id"])
@@ -144,8 +152,8 @@ def main(source, output, area=None, metro=False):
             if metro:
                 # "METRO BENGASI": on the metro, every train is a metro train.
                 headsign = readable(re.sub(r"^METRO\s+", "", headsign, flags=re.IGNORECASE))
-            number = (route["route_short_name"].strip() if metro
-                      else trip["trip_short_name"].lstrip("0") or trip["trip_short_name"])
+            raw_number = (route.get("route_short_name") or "").strip() if metro else (trip.get("trip_short_name") or "").strip()
+            number = raw_number if metro else (raw_number.lstrip("0") or ("0" if raw_number else ""))
             output_trips.append({
                 "number": number,
                 "category": category,
@@ -161,7 +169,7 @@ def main(source, output, area=None, metro=False):
     if metro:
         index = compact(merge_same_runs(output_trips))
     Path(output).parent.mkdir(parents=True, exist_ok=True)
-    Path(output).write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
+    Path(output).write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Wrote {len(index['trips'])} {'metro' if metro else 'train'} trips to {output}")
 
 

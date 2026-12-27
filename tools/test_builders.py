@@ -3,7 +3,9 @@
 
 Usage: python3 tools/test_builders.py
 """
+import contextlib
 import gzip
+import io
 import json
 import sqlite3
 import subprocess
@@ -17,7 +19,9 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import build_offline_city as city  # noqa: E402
 import build_data_release as release  # noqa: E402
+import build_train_index as train  # noqa: E402
 import build_transit_index as transit  # noqa: E402
+import use_published_data as published_data  # noqa: E402
 
 
 def run(script, *args):
@@ -177,6 +181,37 @@ class TransitTramTest(unittest.TestCase):
             run('build_transit_index.py', source, output)
             index = json.loads(output.read_text())
         self.assertEqual(['4U'], index['trams'])
+
+
+class BusTimesTest(unittest.TestCase):
+    def test_runs_with_the_same_pace_are_written_once_and_the_metro_not_at_all(self):
+        stops = "stop_id,stop_name,stop_lat,stop_lon\nA,A,45.00,7.0\nB,B,45.01,7.0\nC,C,45.02,7.0\n"
+        routes = "route_id,route_short_name,route_type\n67U,67,3\nM,M1,1\n"
+        trips = ("route_id,trip_id,service_id,direction_id,trip_headsign,shape_id\n"
+                 "67U,late,wk,0,C,\n67U,early,wk,0,C,\n67U,slow,wk,0,C,\n67U,sunday,sun,0,C,\nM,m,wk,0,C,\n")
+        # A service of the metro alone would claim a day on which no bus is known.
+        trips += "M,holiday,xmas,0,C,\n"
+        calendar = "service_id,date,exception_type\nwk,20261015,1\nsun,20261018,1\nxmas,20261225,1\n"
+        runs = {"late": ("24:10:00", "24:12:00", "24:15:00"), "early": ("08:00:00", "08:02:00", "08:05:00"),
+                "slow": ("09:00:00", "09:04:00", "09:09:00"), "sunday": ("08:00:00", "08:02:00", "08:05:00"),
+                "m": ("08:00:00", "08:01:00", "08:02:00"), "holiday": ("08:00:00", "08:01:00", "08:02:00")}
+        stop_times = "trip_id,stop_sequence,stop_id,arrival_time,departure_time\n" + "".join(
+            f"{trip},{i},{stop},{at},{at}\n"
+            for trip, clock in runs.items() for i, (stop, at) in enumerate(zip("ABC", clock), 1))
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, 'gtfs.zip')
+            output, times = Path(directory, 'out.json'), Path(directory, 'times.json')
+            write_zip(source, {'stops.txt': stops, 'routes.txt': routes, 'trips.txt': trips,
+                               'stop_times.txt': stop_times, 'calendar_dates.txt': calendar})
+            run('build_transit_index.py', source, output, times)
+            index, result = json.loads(output.read_text()), json.loads(times.read_text())
+        [bus] = [pattern['id'] for pattern in index['patterns'] if pattern['routeId'] == '67U']
+        self.assertEqual(1, result['version'])
+        self.assertEqual({bus}, set(result['patterns']))
+        self.assertEqual(2, len(result['services']))
+        week, sunday = (str(result['services'].index([day])) for day in ('20261015', '20261018'))
+        self.assertEqual([[[120, 180], {week: [28800, 87000], sunday: [28800]}], [[240, 300], {week: [32400]}]],
+                         result['patterns'][bus])
 
 
 class TransitTurnaroundTest(unittest.TestCase):
@@ -348,6 +383,28 @@ class OfflineCityGeometryTest(unittest.TestCase):
         streets = city.cluster_streets(near + far)
         self.assertEqual(2, len(streets))
 
+    def test_a_missing_name_falls_back_to_the_next_best(self):
+        tags = {'name': 'a', 'name:it': 'b', 'official_name': 'c', 'brand': 'd', 'short_name': 'e', 'alt_name': 'f'}
+        for key, expected in list(tags.items()):
+            self.assertEqual(expected, city.mapped_name(tags))
+            del tags[key]
+        self.assertIsNone(city.mapped_name({'name': '', 'operator': 'GTT'}))
+
+    def test_waterways_junctions_and_the_like_are_no_destinations(self):
+        self.assertFalse(city.destination('way', {'waterway': 'canal'}))
+        self.assertFalse(city.destination('node', {'highway': 'motorway_junction'}))
+        self.assertFalse(city.destination('way', {'power': 'line'}))
+        self.assertFalse(city.destination('node', {'barrier': 'toll_booth'}))
+        self.assertFalse(city.destination('way', {'indoor': 'corridor'}))
+        self.assertFalse(city.destination('way', {'room': 'toilet'}))
+        self.assertFalse(city.destination('node', {'enforcement': 'traffic_signals'}))
+        self.assertFalse(city.destination('node', {'man_made': 'surveillance'}))
+        self.assertFalse(city.destination('node', {'disused:amenity': 'car_sharing'}))
+        self.assertTrue(city.destination('way', {'building': 'university'}))
+        self.assertTrue(city.destination('way', {'building': 'university', 'indoor': 'room'}))
+        self.assertTrue(city.destination('node', {'entrance': 'main'}))
+        self.assertTrue(city.destination('relation', {'landuse': 'commercial'}))
+
     def test_end_to_end_places(self):
         def node(i, lat, lon, **tags):
             inner = ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
@@ -361,12 +418,38 @@ class OfflineCityGeometryTest(unittest.TestCase):
                + node(4, 45.051, 7.080) + node(5, 45.0, 7.0005, name='Torino', place='city')
                + node(6, 45.05, 7.0805, name='Moncalieri', place='town')
                + node(7, 45.4, 7.4) + node(8, 45.4, 7.401) + node(9, 45.401, 7.401)
+               + node(10, 45.401, 7.4, name='Ingresso Nord')
+               + node(11, 45.1, 7.1, amenity='drinking_water')
+               + node(12, 45.11, 7.1, amenity='bench') + node(13, 45.12, 7.1, amenity='waste_basket')
+               + node(14, 45.13, 7.1, highway='motorway_junction', name='Uscita Moncalieri')
+               + node(15, 45.14, 7.1, power='substation', name='Cabina Martinetto')
+               + node(16, 45.15, 7.1, barrier='toll_booth', name='Barriera Falchera')
+               + node(17, 45.16, 7.1, shop='bakery', brand='Pane Buono')
+               + node(18, 45.17, 7.1, tourism='museum', operator='Fondazione Rossi',
+                      **{'name:it': 'Museo Egizio', 'name:en': 'Egyptian Museum'})
+               + node(19, 45.20, 7.20)
+               + node(20, 45.21, 7.20)
+               + node(21, 45.20, 7.21)
+               + node(22, 45.25, 7.25)
                + way(10, [1, 2], highway='residential', name='Via Roma')
                + way(11, [3, 4], highway='residential', name='Via Roma')
-               + way(12, [7, 8]) + way(13, [8, 9])
+               + way(12, [7, 8]) + way(13, [8, 9]) + way(15, [7, 9], waterway='canal', name='Canale Cavour')
+               + way(14, [7, 8, 9, 10, 7], building='university', name='Dipartimento di Informatica')
+               + way(16, [19, 20, 21, 19])
                + '<relation id="20"><member type="way" ref="12" role="outer"/>'
                  '<member type="way" ref="13" role="outer"/><tag k="type" v="multipolygon"/>'
-                 '<tag k="name" v="Parco Rel"/><tag k="leisure" v="park"/></relation></osm>')
+                 '<tag k="name" v="Parco Rel"/><tag k="leisure" v="park"/></relation>'
+                 '<relation id="21"><member type="way" ref="14" role="outer"/>'
+                 '<tag k="type" v="multipolygon"/><tag k="name" v="Centro Studi"/>'
+                 '<tag k="landuse" v="commercial"/></relation>'
+                 '<relation id="22"><member type="way" ref="16" role="outline"/>'
+                 '<tag k="type" v="building"/></relation>'
+                 '<relation id="23"><member type="relation" ref="22" role="outline"/>'
+                 '<tag k="type" v="site"/><tag k="name" v="Campus Nested"/>'
+                 '<tag k="amenity" v="university"/></relation>'
+                 '<relation id="24"><member type="way" ref="16" role="outline"/>'
+                 '<member type="node" ref="22" role="label"/>'
+                 '<tag k="type" v="site"/><tag k="name" v="Complesso Label"/></relation></osm>')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'src').mkdir()
@@ -380,10 +463,37 @@ class OfflineCityGeometryTest(unittest.TestCase):
             database = sqlite3.connect(root / 'out' / 'places.sqlite')
             streets = database.execute(
                 "SELECT label FROM places WHERE kind = 'street' AND name = 'Via Roma' ORDER BY label").fetchall()
-            parks = database.execute("SELECT name FROM places WHERE name = 'Parco Rel'").fetchall()
+            places = database.execute(
+                "SELECT name FROM places WHERE kind = 'place' ORDER BY name").fetchall()
+            features = database.execute(
+                "SELECT name FROM places WHERE kind = 'feature' ORDER BY name").fetchall()
+            amenities = database.execute("SELECT name FROM places WHERE kind = 'amenity'").fetchall()
+            campus_lat, campus_lon = database.execute(
+                "SELECT lat, lon FROM places WHERE name = 'Campus Nested'").fetchone()
+            label_lat, label_lon = database.execute(
+                "SELECT lat, lon FROM places WHERE name = 'Complesso Label'").fetchone()
+
+            def found(words):
+                return [name for name, in database.execute(
+                    'SELECT p.name FROM search JOIN places p ON p.id = search.rowid WHERE search MATCH ?', (words,))]
+            self.assertEqual(['Fontanella'], found('drinking water'))
+            self.assertEqual(['Museo Egizio'], found('egyptian'))
+            self.assertEqual(['Museo Egizio'], found('fondazione rossi'))
+            for words in ('bench', 'waste', 'canale', 'uscita', 'cabina', 'barriera'):
+                self.assertEqual([], found(words), words)
             database.close()
+        self.assertEqual([('Fontanella',)], amenities)
         self.assertEqual([('Via Roma · Moncalieri',), ('Via Roma · Torino',)], streets)
-        self.assertEqual([('Parco Rel',)], parks)
+        self.assertEqual(
+            [('Campus Nested',), ('Moncalieri',), ('Museo Egizio',), ('Pane Buono',), ('Parco Rel',), ('Torino',)],
+            places)
+        self.assertEqual(
+            [('Centro Studi',), ('Complesso Label',), ('Dipartimento di Informatica',), ('Ingresso Nord',)],
+            features)
+        self.assertAlmostEqual(45.205, campus_lat, places=3)
+        self.assertAlmostEqual(7.205, campus_lon, places=3)
+        self.assertAlmostEqual(45.25, label_lat, places=5)
+        self.assertAlmostEqual(7.25, label_lon, places=5)
 
 
 class DataReleaseTest(unittest.TestCase):
@@ -432,6 +542,124 @@ class DataReleaseTest(unittest.TestCase):
             release.main(Path(directory, 'b'), [bus])
             self.assertEqual(Path(directory, 'a/transit_index.json.gz').read_bytes(),
                              Path(directory, 'b/transit_index.json.gz').read_bytes())
+
+    def test_a_release_build_takes_the_published_indexes_it_can_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            published, assets = Path(directory, 'published'), Path(directory, 'assets')
+            assets.mkdir()
+            bus = self.index(directory, 'transit_index.json', 'patterns', 150, 6)
+            metro = self.index(directory, 'gtt_metro_index.json', 'trips', 150, 3)
+            release.main(published, [bus, metro])
+            old_bus = self.index(assets, 'transit_index.json', 'patterns', 120, 6)
+            # A layout this app does not know yet.
+            old_metro = self.index(assets, 'gtt_metro_index.json', 'trips', 120, 2)
+            kept = old_metro.read_bytes()
+            with contextlib.redirect_stdout(io.StringIO()):
+                published_data.main(published, assets)
+            self.assertEqual(bus.read_bytes(), old_bus.read_bytes())
+            self.assertEqual(kept, old_metro.read_bytes())
+
+    def test_the_bus_index_and_its_times_come_as_a_pair_or_not_at_all(self):
+        with tempfile.TemporaryDirectory() as directory:
+            published, assets = Path(directory, 'published'), Path(directory, 'assets')
+            assets.mkdir()
+            bus = self.index(directory, 'transit_index.json', 'patterns', 150, 6)
+            times = self.index(directory, 'bus_times.json', 'patterns', 150, 1)
+            old = [self.index(assets, 'transit_index.json', 'patterns', 120, 6),
+                   self.index(assets, 'bus_times.json', 'patterns', 120, 1)]
+            before = [path.read_bytes() for path in old]
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                release.main(published, [bus])
+                published_data.main(published, assets)
+            self.assertEqual(before, [path.read_bytes() for path in old])
+            self.assertIn('::warning::', said.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                release.main(Path(directory, 'both'), [bus, times])
+                published_data.main(Path(directory, 'both'), assets)
+            self.assertEqual([bus.read_bytes(), times.read_bytes()], [path.read_bytes() for path in old])
+
+    def test_a_damaged_download_replaces_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            published, assets = Path(directory, 'published'), Path(directory, 'assets')
+            assets.mkdir()
+            bus = self.index(directory, 'transit_index.json', 'patterns', 150, 6)
+            release.main(published, [bus])
+            (published / 'transit_index.json.gz').write_bytes(gzip.compress(b'{}'))
+            old = self.index(assets, 'transit_index.json', 'patterns', 120, 6)
+            before = old.read_bytes()
+            with self.assertRaises(SystemExit):
+                published_data.main(published, assets)
+            self.assertEqual(before, old.read_bytes())
+
+    def test_use_published_data_checks_schema_before_decompress_and_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            published, assets = Path(directory, 'published'), Path(directory, 'assets')
+            published.mkdir()
+            assets.mkdir()
+            old = self.index(assets, 'gtt_metro_index.json', 'trips', 120, 2)
+            kept = old.read_bytes()
+            (published / 'manifest.json').write_text(json.dumps({
+                'files': {'gtt_metro_index.json': {'asset': 'gtt_metro_index.json.gz', 'schema': 9, 'sha256': '0' * 64}}
+            }), encoding='utf-8')
+            (published / 'gtt_metro_index.json.gz').write_bytes(b'not gzip')
+            with contextlib.redirect_stdout(io.StringIO()):
+                published_data.main(published, assets)
+            self.assertEqual(kept, old.read_bytes())
+
+            (published / 'manifest.json').write_text(json.dumps({
+                'files': {'../evil.json': {'asset': 'evil.gz', 'schema': 1, 'sha256': '0' * 64}}
+            }), encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                published_data.main(published, assets)
+
+            payload = json.dumps({'version': 3, 'trips': [{}] * 120}).encode('utf-8')
+            import hashlib
+            (published / 'gtt_metro_index.json.gz').write_bytes(gzip.compress(payload))
+            (published / 'manifest.json').write_text(json.dumps({
+                'files': {'gtt_metro_index.json': {
+                    'asset': 'gtt_metro_index.json.gz', 'schema': 2,
+                    'sha256': hashlib.sha256(payload).hexdigest()
+                }}
+            }), encoding='utf-8')
+            with self.assertRaises(SystemExit):
+                published_data.main(published, assets)
+
+
+class BuilderEdgeCasesTest(unittest.TestCase):
+    def test_train_index_skips_blank_times_on_filtered_trips(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, 'rail.zip')
+            out = Path(directory, 'out.json')
+            with zipfile.ZipFile(source, 'w') as zf:
+                zf.writestr('routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR1,SFM1,SFM1,2\nBUS,B,Bus,3\n')
+                zf.writestr('stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nS1,A,45.0,7.6\nS2,B,45.1,7.7\n')
+                zf.writestr('calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nD,1,1,1,1,1,1,1,20261001,20261001\n')
+                zf.writestr('trips.txt', 'route_id,service_id,trip_id,trip_short_name\nR1,D,T1,000\nBUS,D,TB,1\n')
+                zf.writestr('stop_times.txt', 'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,S1,1\nT1,08:10:00,08:10:00,S2,2\nTB,,,S1,1\n')
+            train.main(source, out)
+            data = json.loads(out.read_text(encoding='utf-8'))
+            self.assertEqual('0', data['trips'][0]['number'])
+
+    def test_bus_times_falls_back_to_arrival_time_on_last_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, 'bus.zip')
+            out = Path(directory, 'transit.json')
+            times_out = Path(directory, 'times.json')
+            with zipfile.ZipFile(source, 'w') as zf:
+                zf.writestr('routes.txt', 'route_id,route_short_name,route_type\n4U,4,0\n')
+                zf.writestr('stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nA,Stop A,45.0,7.6\nB,Stop B,45.01,7.6\n')
+                zf.writestr('calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20261001,20261001\n')
+                zf.writestr('trips.txt', 'route_id,service_id,trip_id,direction_id,trip_headsign,shape_id,block_id\n4U,S,T1,0,North,,B1\n')
+                zf.writestr('stop_times.txt', 'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,A,1\nT1,08:05:00,,B,2\n')
+            transit.main(source, out, times_out)
+            times = json.loads(times_out.read_text(encoding='utf-8'))
+            self.assertEqual(1, len(times['patterns']))
+
+    def test_name_lang_regex_excludes_wikidata_metadata(self):
+        self.assertTrue(city.NAME_LANG.fullmatch('name:it'))
+        self.assertTrue(city.NAME_LANG.fullmatch('name:en-GB'))
+        self.assertIsNone(city.NAME_LANG.fullmatch('name:etymology:wikidata'))
+        self.assertIsNone(city.NAME_LANG.fullmatch('name:signed'))
 
 
 if __name__ == '__main__':

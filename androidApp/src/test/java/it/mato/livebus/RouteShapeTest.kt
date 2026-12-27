@@ -84,4 +84,28 @@ class RouteShapeTest {
         assertFalse(straight.passed.any { it.longitude == 7.020 })
         assertEquals(bus.longitude, straight.ahead.first().longitude, 1e-9)
     }
+
+    @Test fun bearingAtLooksBackWhenFinalSegmentIsRepeated() {
+        val shape = RouteShape(
+            doubleArrayOf(45.000, 45.000, 45.000),
+            doubleArrayOf(7.000, 7.010, 7.010)
+        )
+        assertEquals(90f, shape.bearingAt(shape.lengthMetres), 0.5f)
+    }
+
+    @Test fun alignmentUpdatesWorstDistanceWhenOutOfOrderStopIsClampedForward() {
+        // Two parallel passes 10 m apart horizontally -> 100 m apart vertically; stop 1 lies near start of loop
+        // so clamping it forward behind stop 0 shifts it far away and raises worstMetres.
+        val shape = RouteShape(
+            doubleArrayOf(45.000, 45.010),
+            doubleArrayOf(7.000, 7.000)
+        )
+        val reversed = listOf(
+            TransitStop("s1", "S1", 45.008, 7.000),
+            TransitStop("s2", "S2", 45.002, 7.000)
+        )
+        val alignment = shape.align(reversed)!!
+        assertEquals(alignment.chainages[0], alignment.chainages[1], 1e-6)
+        assertTrue(alignment.worstMetres > 500.0)
+    }
 }

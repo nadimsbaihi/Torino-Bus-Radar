@@ -32,7 +32,7 @@
 
         <LinearLayout
             android:id="@+id/topControls"
-            android:layout_width="match_parent"
+            android:layout_width="@dimen/panel_width"
             android:layout_height="wrap_content"
             android:layout_gravity="top"
             android:orientation="vertical">
@@ -95,12 +95,14 @@
                             android:background="@android:color/transparent"
                             android:dropDownAnchor="@id/searchCard"
                             android:popupBackground="@drawable/bg_popup_attached"
-                            android:imeOptions="actionSearch"
+                            android:imeOptions="actionSearch|flagNoExtractUi"
+                            android:selectAllOnFocus="true"
                             android:inputType="textPostalAddress"
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textSize="16sp"
-                            android:paddingStart="4dp" />
+                            android:paddingStart="4dp"
+                            android:paddingEnd="0dp" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.button.MaterialButton
@@ -144,6 +146,32 @@
                 android:textStyle="bold"
                 android:tooltipText="@string/retry_gtt_connection" />
 
+            <!-- Says when some buses are left out of the map, and brings them back. -->
+            <com.google.android.material.chip.Chip
+                android:id="@+id/mapFilterPill"
+                style="@style/Widget.Material3.Chip.Input.Elevated"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:checkable="false"
+                android:textColor="@color/ink"
+                android:visibility="gone"
+                app:chipBackgroundColor="@color/card"
+                app:closeIconVisible="true" />
+
+            <!-- A reminder runs on after its journey is closed; here is the way back to it, and the way to stop it. -->
+            <com.google.android.material.chip.Chip
+                android:id="@+id/reminderPill"
+                style="@style/Widget.Material3.Chip.Input.Elevated"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:checkable="false"
+                android:textColor="@color/ink"
+                android:visibility="gone"
+                app:chipBackgroundColor="@color/card"
+                app:closeIconVisible="true" />
+
             <com.google.android.material.progressindicator.LinearProgressIndicator
                 android:id="@+id/searchProgress"
                 android:layout_width="match_parent"
@@ -169,31 +197,29 @@
 
         <!-- With the journey pulled up, the search bar gives way to where it goes from and to, as map apps
              do. It stays laid out (invisible) while a journey is open, so the sheet always stops below it. -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/routeCard"
-            android:layout_width="match_parent"
+        <FrameLayout
+            android:layout_width="@dimen/panel_width"
             android:layout_height="wrap_content"
-            android:layout_gravity="top"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginTop="8dp"
-            android:visibility="gone"
-            app:cardBackgroundColor="@color/card"
-            app:cardCornerRadius="@dimen/search_bar_radius"
-            app:cardElevation="3dp">
+            android:layout_gravity="top|start">
 
-            <LinearLayout
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/routeCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingVertical="8dp">
+                android:layout_marginHorizontal="12dp"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/card"
+                app:cardCornerRadius="@dimen/search_bar_radius"
+                app:cardElevation="3dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp">
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="8dp">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/routeBackButton"
@@ -219,7 +245,7 @@
                         <TextView
                             android:id="@+id/routeFrom"
                             android:layout_width="match_parent"
-                            android:layout_height="44dp"
+                            android:layout_height="48dp"
                             android:background="@drawable/bg_route_field"
                             android:drawablePadding="10dp"
                             android:ellipsize="end"
@@ -232,7 +258,7 @@
                         <TextView
                             android:id="@+id/routeTo"
                             android:layout_width="match_parent"
-                            android:layout_height="44dp"
+                            android:layout_height="48dp"
                             android:layout_marginTop="6dp"
                             android:background="@drawable/bg_route_field"
                             android:drawablePadding="10dp"
@@ -260,41 +286,13 @@
                         app:iconPadding="0dp"
                         app:iconTint="@color/ink" />
                 </LinearLayout>
-
-                <!-- The planner's other ways to go, in one row under From and To as map apps have it. -->
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:clipToPadding="false"
-                    android:paddingHorizontal="12dp"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <!-- Shown whenever the planner offers more than one way by transit. -->
-                        <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/journeyOptions"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
-                            android:layout_marginTop="8dp"
-                            android:visibility="gone"
-                            app:selectionRequired="true"
-                            app:singleLine="true"
-                            app:singleSelection="true" />
-                    </LinearLayout>
-                </HorizontalScrollView>
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+            </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
 
         <!-- The journey sits at the bottom so the map stays in view; pull it up for every step. -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/journeyCard"
-            android:layout_width="match_parent"
+            android:layout_width="@dimen/panel_width"
             android:layout_height="wrap_content"
             android:visibility="gone"
             app:behavior_fitToContents="true"
@@ -339,9 +337,11 @@
                     android:paddingEnd="4dp">
 
                     <LinearLayout
+                        android:id="@+id/journeyHeadline"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="match_parent"
                         android:layout_weight="1"
+                        android:gravity="center_vertical"
                         android:orientation="vertical">
 
                         <TextView
@@ -399,6 +399,85 @@
                         app:iconTint="@color/ink" />
                 </LinearLayout>
 
+                <!-- A problem with the live times, said where the times are. -->
+                <TextView
+                    android:id="@+id/journeyNotice"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
+                    android:background="?attr/selectableItemBackground"
+                    android:minHeight="48dp"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="16dp"
+                    android:text="@string/journey_feed_down"
+                    android:textColor="@color/warning"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <!-- Where it starts and the planner's other ways to go: in sight without pulling the sheet up. -->
+                <HorizontalScrollView
+                    android:id="@+id/journeyChoices"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:paddingHorizontal="16dp"
+                    android:scrollbars="none"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/startChip"
+                            style="@style/Widget.Material3.Chip.Assist"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxWidth="200dp"
+                            app:chipIconTint="@color/deep_green" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/swapChip"
+                            style="@style/Widget.Material3.Button.IconButton"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:contentDescription="@string/swap_start_destination"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:minWidth="0dp"
+                            android:padding="0dp"
+                            android:tooltipText="@string/swap_start_destination"
+                            app:icon="@drawable/ic_swap_vert"
+                            app:iconGravity="textStart"
+                            app:iconPadding="0dp"
+                            app:iconTint="@color/ink" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/whenChip"
+                            style="@style/Widget.Material3.Chip.Assist"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/when_now"
+                            app:chipIcon="@drawable/ic_schedule"
+                            app:chipIconTint="@color/deep_green" />
+
+                        <!-- Shown whenever the planner offers more than one way by transit. -->
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/journeyOptions"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:visibility="gone"
+                            app:selectionRequired="true"
+                            app:singleLine="true"
+                            app:singleSelection="true" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+
                 <androidx.core.widget.NestedScrollView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
@@ -435,6 +514,15 @@
                             android:visibility="gone"
                             android:text="@string/turn_on_location" />
 
+                        <!-- Without a position a journey can still start from a place chosen by hand. -->
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/chooseStartButton"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:visibility="gone"
+                            android:text="@string/choose_start" />
+
                         <!-- Only when walking beats the ride: the walk is shown, and the ride a tap away (or back). -->
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/modeSwitchButton"
@@ -457,8 +545,9 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/alertButton"
                                 android:layout_width="0dp"
-                                android:layout_height="48dp"
+                                android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:minHeight="48dp"
                                 android:text="@string/remind_me"
                                 app:icon="@drawable/ic_bus_notification"
                                 app:iconGravity="textStart" />
@@ -482,6 +571,14 @@
                             android:text="@string/include_trains"
                             android:textColor="@color/ink"
                             android:textSize="14sp" />
+
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/lessWalkingSwitch"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:text="@string/less_walking"
+                            android:textColor="@color/ink"
+                            android:textSize="14sp" />
                     </LinearLayout>
                 </androidx.core.widget.NestedScrollView>
             </LinearLayout>
@@ -490,9 +587,9 @@
         <!-- What the map answers to, shown on the first visit and again from the menu. -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/hintsCard"
-            android:layout_width="match_parent"
+            android:layout_width="@dimen/panel_width"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
+            android:layout_gravity="bottom|start"
             android:visibility="gone"
             app:cardBackgroundColor="@color/card"
             app:cardElevation="8dp"
@@ -554,7 +651,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="start|bottom"
-            android:layout_margin="4dp"
+            android:layout_marginStart="@dimen/attribution_start"
+            android:layout_marginEnd="82dp"
+            android:layout_marginBottom="4dp"
             android:background="@drawable/bg_map_label"
             android:contentDescription="@string/map_attribution_description"
             android:foreground="?attr/selectableItemBackground"

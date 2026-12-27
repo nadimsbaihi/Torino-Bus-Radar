@@ -19,6 +19,18 @@ class DepartureTimingTest {
     @Test fun aRiderAtTheStopHasNoWalk() =
         assertEquals(0f, DepartureTiming.walkSeconds(DepartureTiming.AT_STOP_METRES - 1f))
 
+    @Test fun aBusTheFeedLostIsFollowedAgainOnceItIsBack() {
+        val next = Arrival("next", 800f)
+        // Lost: the next one stands in for it.
+        assertEquals("next", DepartureTiming.follow(listOf(next), "planned", "next"))
+        // Back, and still the first to come.
+        assertEquals("planned", DepartureTiming.follow(listOf(next, Arrival("planned", 60f)), "planned", "next"))
+        // Back, but behind the other by now.
+        assertEquals("next", DepartureTiming.follow(listOf(next, Arrival("planned", 900f)), "planned", "next"))
+        // The one followed just went past the stop: that has to be noticed, not covered up.
+        assertEquals("next", DepartureTiming.follow(listOf(Arrival("planned", 60f)), "planned", "next"))
+    }
+
     @Test fun aReminderIsOfferedOnlyWithTimeToWait() {
         assertTrue(DepartureTiming.worthReminding(900f, fiveMinuteWalk, 1))
         // Bus in 7 min, 5 min walk, 1 min spare: one minute to wait is no reminder.
@@ -44,6 +56,27 @@ class DepartureTimingTest {
 
     @Test fun noBusIsChosenWhenNoneCanBeReached() =
         assertNull(DepartureTiming.chooseBus(listOf(Arrival("gone", 100f)), null, fiveMinuteWalk, 1))
+
+    @Test fun aRiderNowhereNearAsTheTrainLeavesMissedIt() {
+        assertTrue(DepartureTiming.leftWithout(900f, seenAtStation = false, sinceDepartureSeconds = 10f))
+        assertFalse("near enough to be on it", DepartureTiming.leftWithout(400f, false, 10f))
+        assertFalse("was there a moment ago", DepartureTiming.leftWithout(900f, true, 10f))
+        assertFalse("the train has got far itself", DepartureTiming.leftWithout(900f, false, 120f))
+        assertFalse("no fix underground", DepartureTiming.leftWithout(null, false, 10f))
+    }
+
+    private fun run(progress: Int, vararg stops: String) = TrackedVehicle(
+        LiveVehicle("v", "4", null, 45.07, 7.68, null, 1_000),
+        TransitPattern("p", "4", "4", "Nord", "0", emptySet(), stops.map { TransitStop(it, it, 45.07, 7.68) }),
+        progress, FloatArray(stops.size) { it * 100f })
+
+    @Test fun aBusIsOnlyOfUseIfItGoesAllTheWay() {
+        assertEquals(100f, BusAlertService.etaAt(run(0, "a", "b", "c"), "b", "c")!!, 0f)
+        assertNull("turns back before the rider's stop", BusAlertService.etaAt(run(0, "a", "b"), "b", "c"))
+        assertNull("runs the other way", BusAlertService.etaAt(run(0, "x", "c", "b"), "b", "c"))
+        assertNull("has gone", BusAlertService.etaAt(run(1, "a", "b", "c"), "b", "c"))
+        assertEquals(200f, BusAlertService.etaAt(run(0, "a", "b", "c"), "c")!!, 0f)
+    }
 }
 
 class BoardingCheckTest {
@@ -66,11 +99,26 @@ class BoardingCheckTest {
         assertEquals(BoardingCheck.Verdict.MISSED, check.record(15f, 350f))
     }
 
+    @Test fun aBusHeldUpJustPastTheStopIsNotMissedYet() {
+        val check = BoardingCheck()
+        repeat(BoardingCheck.MAX_CHECKS * 2) {
+            assertEquals(BoardingCheck.Verdict.UNSURE, check.record(10f, 19f))
+        }
+        check.record(161f, 15f)
+        assertEquals(BoardingCheck.Verdict.ON_BOARD, check.record(319f, 15f))
+    }
+
     @Test fun withoutAnyFixTheBusCountsAsMissedInTheEnd() {
         val check = BoardingCheck()
         repeat(BoardingCheck.MAX_CHECKS - 1) {
             assertEquals(BoardingCheck.Verdict.UNSURE, check.record(null, null))
         }
         assertEquals(BoardingCheck.Verdict.MISSED, check.record(null, null))
+    }
+
+    @Test fun aBusBesideTheRiderForTenMinutesHasThemInIt() {
+        val check = BoardingCheck()
+        repeat(BoardingCheck.MAX_TOGETHER - 1) { assertEquals(BoardingCheck.Verdict.UNSURE, check.record(10f, 19f)) }
+        assertEquals(BoardingCheck.Verdict.ON_BOARD, check.record(10f, 19f))
     }
 }

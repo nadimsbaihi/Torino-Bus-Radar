@@ -62,7 +62,7 @@ class DataUpdatesTest {
     }
 
     private fun updates(validate: (Context, String) -> Unit = { _, json -> JSONObject(json) }) =
-        DataUpdates(context, client, base, listOf(DataFile("transit_index.json", 6..6, validate)))
+        DataUpdates(context, client, base, listOf(DataFile("transit_index.json", 6..6, validate = validate)))
 
     @Test fun aNewerPublishedFileIsDownloadedAndKept() = runBlocking {
         publish("transit_index.json", """{"version":6,"patterns":["new"]}""", 6)
@@ -76,6 +76,20 @@ class DataUpdatesTest {
         publish("transit_index.json", """{"version":6,"patterns":["new"]}""", 6, checksum = "0".repeat(64))
         assertEquals(emptyList<String>(), updates().update())
         assertFalse(File(DataFiles.folder(context), "transit_index.json").exists())
+    }
+
+    @Test fun filesThatNameEachOtherAreReplacedTogetherOrNotAtAll() = runBlocking {
+        fun pair() = DataUpdates(context, client, base, listOf("transit_index.json", "bus_times.json").map { name ->
+            DataFile(name, 1..6, "bus") { _, json -> JSONObject(json) }
+        })
+        publish("transit_index.json", """{"version":6,"patterns":["new"]}""", 6)
+        publish("bus_times.json", """{"version":1,"patterns":{"new":[]}}""", 1, checksum = "0".repeat(64))
+        assertEquals(emptyList<String>(), pair().update())
+        assertEquals(emptyList<String>(), DataFiles.folder(context).list().orEmpty().toList())
+
+        publish("bus_times.json", """{"version":1,"patterns":{"new":[]}}""", 1)
+        assertEquals(setOf("transit_index.json", "bus_times.json"), pair().update().toSet())
+        assertTrue(File(DataFiles.folder(context), "bus_times.json").readText().contains("new"))
     }
 
     @Test fun aFileThatCannotBeParsedIsRejected() = runBlocking {
@@ -144,5 +158,40 @@ class DataUpdatesTest {
         assertNotSame(transit, app.transitIndex)
         assertNotSame(trains, app.trainIndex)
         assertTrue(app.transitIndex.patterns.isNotEmpty())
+    }
+
+    @Test fun missingOrUnsupportedPartnerInASetRejectsWholeSet() = runBlocking {
+        fun pair() = DataUpdates(context, client, base, listOf("transit_index.json", "bus_times.json").map { name ->
+            DataFile(name, if (name == "transit_index.json") 6..6 else 1..1, "bus") { _, json -> JSONObject(json) }
+        })
+        publish("transit_index.json", """{"version":6,"patterns":["new"]}""", 6)
+        publish("bus_times.json", """{"version":2,"patterns":{"new":[]}}""", 2)
+        assertEquals(emptyList<String>(), pair().update())
+        assertEquals(emptyList<String>(), DataFiles.folder(context).list().orEmpty().toList())
+    }
+
+    @Test fun pathTraversalAssetIsRejected() = runBlocking {
+        val json = """{"version":6,"patterns":["new"]}"""
+        served["../evil.gz"] = gzip(json.toByteArray())
+        served["manifest.json"] = """{"files":{"transit_index.json":{"asset":"../evil.gz","sha256":"${sha(json.toByteArray())}","schema":6}}}""".toByteArray()
+        assertEquals(emptyList<String>(), updates().update())
+        assertFalse(File(DataFiles.folder(context), "transit_index.json").exists())
+    }
+
+    @Test fun corruptFileInBusSetForgetsItsPartnerToo() {
+        val folder = DataFiles.folder(context).also { it.mkdirs() }
+        File(folder, "transit_index.json").writeText("not json")
+        File(folder, "bus_times.json").writeText("""{"version":1,"patterns":{}}""")
+        val loaded = DataFiles.load(context, "transit_index.json") { TransitIndex.parse(context, it) }
+        assertTrue(loaded.patterns.isNotEmpty())
+        assertFalse(File(folder, "transit_index.json").exists())
+        assertFalse(File(folder, "bus_times.json").exists())
+    }
+
+    @Test fun preVersionTrackingDownloadsAreDroppedOnFirstCheck() {
+        val folder = DataFiles.folder(context).also { it.mkdirs() }
+        File(folder, "transit_index.json").writeText("old")
+        DataUpdates.dropIfAppChanged(context, 5)
+        assertFalse(File(folder, "transit_index.json").exists())
     }
 }

@@ -24,10 +24,7 @@ class BusMapVisibilityTest {
         set(activity, "binding", binding)
         val preferences = activity.getSharedPreferences("active_journey", 0)
         preferences.edit().putBoolean("include_trains", false).commit()
-        MainActivity::class.java.getDeclaredMethod("setupSearchPresets").apply {
-            isAccessible = true
-            invoke(activity)
-        }
+        activity.setupSearchPresets()
 
         assertFalse(binding.includeTrainsSwitch.isChecked)
         binding.includeTrainsSwitch.isChecked = true
@@ -45,33 +42,30 @@ class BusMapVisibilityTest {
             val route = if (it == 40) "gtt:60U" else "56U"
             LiveVehicle("bus-$it", route, null, 45.07, 7.65 + it * 0.001, null, now - 200)
         })
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply {
-            isAccessible = true
-        }
-        render.invoke(activity)
+        activity.renderVehicles()
         val buses = binding.map.overlays.filterIsInstance<Marker>()
         assertEquals(40, buses.size)
         // Late buses are paler but solid, so overlapping ones never show through each other.
         assertTrue(buses.all { it.alpha == 1f && it.snippet.contains("4 min") })
-        MainActivity::class.java.getDeclaredMethod("updateLiveStatus").apply {
-            isAccessible = true
-            invoke(activity)
-        }
-        // The markers say how old each position is; the label only counts the buses.
-        assertTrue(binding.liveStatus.text.toString().contains("40 buses located"))
+        activity.updateLiveStatus()
+        // The markers say how old each position is; the label, that most are late.
+        assertTrue(binding.liveStatus.text.toString().contains("Delayed · 40 buses"))
         assertFalse(binding.liveStatus.text.toString().contains("min"))
+        activity.liveVehicles = activity.liveVehicles.map { it.copy(timestampSeconds = now) }
+        activity.updateLiveStatus()
+        assertTrue(binding.liveStatus.text.toString().contains("Live · 40 buses"))
 
         set(activity, "selectedRoute", "60")
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "60")),
             binding.map.overlays.filterIsInstance<Marker>().map { it.title })
 
         set(activity, "selectedRoute", "99")
-        render.invoke(activity)
+        activity.renderVehicles()
         assertTrue(binding.map.overlays.filterIsInstance<Marker>().isEmpty())
 
         set(activity, "selectedRoute", null)
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(40, binding.map.overlays.filterIsInstance<Marker>().size)
         binding.map.onDetach()
     }
@@ -91,13 +85,12 @@ class BusMapVisibilityTest {
             LiveVehicle("bus-$i", route, null, 45.07, 7.65 + i * 0.001, null, now)
         })
         BusFilter.saveHidden(activity, setOf("4"))
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }
         fun titles() = binding.map.overlays.filterIsInstance<Marker>().map { it.title }
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "10")), titles())
         // A line looked up on purpose is shown even if it was unticked.
         set(activity, "selectedRoute", "4")
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "4")), titles())
         BusFilter.saveHidden(activity, emptySet())
         binding.map.onDetach()
@@ -119,17 +112,16 @@ class BusMapVisibilityTest {
         set(activity, "liveVehicles", listOf("13U", "13BU", "59U", "59BU", "10U", "gtt:10NU").mapIndexed { i, route ->
             LiveVehicle("bus-$i", route, null, 45.07, 7.65 + i * 0.001, null, now)
         })
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }
         fun titles() = binding.map.overlays.filterIsInstance<Marker>().map { it.title }
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf("13", "13+", "59", "59/", "10", "10N").map { activity.getString(R.string.vehicle_title, it) },
             titles())
 
         set(activity, "selectedRoute", "13")
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "13")), titles())
         set(activity, "selectedRoute", "10N")
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "10N")), titles())
         binding.map.onDetach()
     }
@@ -156,10 +148,7 @@ class BusMapVisibilityTest {
             transferAt = transfer)
         set(activity, "journeyChoice", journey)
         set(activity, "selectedRoute", "60")
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply {
-            isAccessible = true
-        }
-        render.invoke(activity)
+        activity.renderVehicles()
         assertTrue(binding.map.overlays.filterIsInstance<Polyline>().any { line ->
             line.actualPoints.any { it.latitude == bend.latitude && it.longitude == bend.longitude }
         })
@@ -173,7 +162,7 @@ class BusMapVisibilityTest {
         assertFalse(markers.any { it.title == activity.getString(R.string.vehicle_title, "56") })
 
         set(activity, "walkingMode", true)
-        render.invoke(activity)
+        activity.renderVehicles()
         assertTrue(binding.map.overlays.filterIsInstance<Marker>().none {
             it.title == activity.getString(R.string.vehicle_title, "60") ||
                 it.title == activity.getString(R.string.vehicle_title, "68")
@@ -181,22 +170,28 @@ class BusMapVisibilityTest {
 
         set(activity, "walkingMode", false)
         set(activity, "journeyChoice", journey.copy(secondLeg = null, transferAt = null))
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(listOf(45.10), binding.map.overlays.filterIsInstance<Marker>().filter {
             it.title == activity.getString(R.string.vehicle_title, "60") ||
                 it.title == activity.getString(R.string.vehicle_title, "68")
         }.map { it.position.latitude })
 
-        MainActivity::class.java.getDeclaredMethod("consumeSharedDirections", Intent::class.java).apply {
-            isAccessible = true
-            invoke(activity, Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, "Bus 56")
-            })
+        activity.consumeSharedDirections(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "Bus 56")
+        })
+        // Whether there is a line 56 is looked up off the main thread.
+        val patience = System.currentTimeMillis() + 20_000
+        while (activity.selectedRoute != "56" && System.currentTimeMillis() < patience) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
         }
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "56")),
             binding.map.overlays.filterIsInstance<Marker>().map { it.title })
-        assertTrue(binding.map.overlays.filterIsInstance<Polyline>().isEmpty())
+        // Only the road of the 56 may be drawn by now, not the journey's.
+        assertTrue(binding.map.overlays.filterIsInstance<Polyline>().none { line ->
+            line.actualPoints.any { it.latitude == bend.latitude && it.longitude == bend.longitude }
+        })
         binding.map.onDetach()
     }
 
@@ -214,8 +209,7 @@ class BusMapVisibilityTest {
         val bus = LiveVehicle("bus", "60U", "trip", 45.075, 7.66, 0f, System.currentTimeMillis() / 1000)
         val other = LiveVehicle("other", "56U", null, 45.08, 7.67, 0f, System.currentTimeMillis() / 1000)
         set(activity, "liveVehicles", listOf(bus, other))
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }
-        render.invoke(activity)
+        activity.renderVehicles()
         assertTrue(binding.map.overlays.filterIsInstance<Polyline>().isEmpty())
         fun busTitles() = binding.map.overlays.filterIsInstance<Marker>()
             .filter { it.relatedObject is LiveVehicle }.map { it.title }
@@ -257,26 +251,21 @@ class BusMapVisibilityTest {
         binding.map.layout(0, 0, 1080, 2000)
         binding.map.controller.setZoom(17.0)
         binding.map.controller.setCenter(dots.first().position)
-        val near = MainActivity::class.java.getDeclaredMethod("courseStopNear", GeoPoint::class.java)
-            .apply { isAccessible = true }
         val stopA = dots.first().position
         val reach = binding.map.projection.toPixels(stopA, null).let { at ->
             { dx: Int -> binding.map.projection.fromPixels(at.x + dx, at.y) as GeoPoint }
         }
         val density = activity.resources.displayMetrics.density
-        assertEquals("A", (near.invoke(activity, reach((15 * density).toInt())) as TransitStop?)?.let {
+        assertEquals("A", activity.courseStopNear(reach((15 * density).toInt()))?.let {
             TransitIndex.cleanStopName(it.name) })
-        assertNull(near.invoke(activity, reach((40 * density).toInt())))
+        assertNull(activity.courseStopNear(reach((40 * density).toInt())))
 
         // It survives the 15-second refresh without doubling up.
-        render.invoke(activity)
+        activity.renderVehicles()
         assertEquals(3, courseLines().size)
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "60")), busTitles())
 
-        MainActivity::class.java.getDeclaredMethod("clearHighlightedCourse").apply {
-            isAccessible = true
-            invoke(activity)
-        }
+        activity.clearHighlightedCourse()
         assertTrue(courseLines().isEmpty())
         assertNull(get(activity, "highlightedVehicleId"))
         // Clearing the highlight brings every bus back.
@@ -285,7 +274,7 @@ class BusMapVisibilityTest {
         // Tapping the highlighted bus again leaves its course, even after a refresh rebuilt the marker.
         listener.onMarkerClick(marker, binding.map)
         assertEquals("bus", get(activity, "highlightedVehicleId"))
-        render.invoke(activity)
+        activity.renderVehicles()
         val rebuilt = binding.map.overlays.filterIsInstance<Marker>()
             .single { it.relatedObject is LiveVehicle }
         val again = Marker::class.java.getDeclaredField("mOnMarkerClickListener")
@@ -304,7 +293,7 @@ class BusMapVisibilityTest {
 
         // A highlighted bus that leaves the feed drops its course and the others return.
         set(activity, "liveVehicles", listOf(other))
-        render.invoke(activity)
+        activity.renderVehicles()
         assertTrue(courseLines().isEmpty())
         assertNull(get(activity, "highlightedVehicleId"))
         assertEquals(listOf(activity.getString(R.string.vehicle_title, "56")), busTitles())
@@ -327,8 +316,7 @@ class BusMapVisibilityTest {
         set(activity, "transitIndex\$delegate", lazyOf(index))
         val bus = LiveVehicle("bus", "60U", "trip", 45.070, 7.665, 90f, System.currentTimeMillis() / 1000)
         set(activity, "liveVehicles", listOf(bus))
-        val render = MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }
-        render.invoke(activity)
+        activity.renderVehicles()
         val marker = binding.map.overlays.filterIsInstance<Marker>().single()
         val listener = Marker::class.java.getDeclaredField("mOnMarkerClickListener")
             .apply { isAccessible = true }.get(marker) as Marker.OnMarkerClickListener
@@ -360,29 +348,17 @@ class BusMapVisibilityTest {
             null, System.currentTimeMillis() / 1000)
         val journey = JourneyChoice(pattern, vehicle, board, 0, exit,
             20f, 10f, 1, 20f, exit.latitude, exit.longitude, estimatedTotalSeconds = 300f)
-        MainActivity::class.java.getDeclaredMethod("displayJourney",
-            String::class.java, Pair::class.java, JourneyChoice::class.java,
-            ScheduledTrainJourney::class.java, Boolean::class.javaPrimitiveType).apply {
-            isAccessible = true
-            invoke(activity, "Destination", exit.latitude to exit.longitude, journey, null, false)
-        }
+        activity.displayJourney("Destination", exit.latitude to exit.longitude, journey, null, false)
         assertTrue(binding.journeyTitle.text.startsWith("Transit"))
         // The ride is quicker than walking there, so walking is not offered.
         assertEquals(android.view.View.GONE, binding.modeSwitchButton.visibility)
-        MainActivity::class.java.getDeclaredMethod("openWalkingDirections",
-            org.osmdroid.util.GeoPoint::class.java, org.osmdroid.util.GeoPoint::class.java).apply {
-            isAccessible = true
-            invoke(activity, org.osmdroid.util.GeoPoint(board.latitude, board.longitude), null)
-        }
+        activity.openWalkingDirections(org.osmdroid.util.GeoPoint(board.latitude, board.longitude), null)
         val mapsIntent = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
         assertEquals("com.google.android.apps.maps", mapsIntent.`package`)
         assertEquals("google.navigation:q=${board.latitude},${board.longitude}&mode=w",
             mapsIntent.data.toString())
         assertEquals(android.view.View.VISIBLE, binding.alertRow.visibility)
-        MainActivity::class.java.getDeclaredMethod("showJourneyMessage", String::class.java).apply {
-            isAccessible = true
-            invoke(activity, activity.getString(R.string.journey_failed))
-        }
+        activity.showJourneyMessage(activity.getString(R.string.journey_failed))
         assertEquals(android.view.View.GONE, binding.modeSwitchButton.visibility)
         assertEquals(android.view.View.GONE, binding.alertRow.visibility)
         assertEquals(activity.getString(R.string.your_journey), binding.journeyTitle.text.toString())
@@ -394,19 +370,14 @@ class BusMapVisibilityTest {
         activity.setTheme(R.style.Theme_MatoLiveBus)
         val binding = ActivityMainBinding.inflate(LayoutInflater.from(activity))
         set(activity, "binding", binding)
-        val worthTaking = MainActivity::class.java.getDeclaredMethod("worthTaking",
-            Float::class.javaPrimitiveType, Float::class.javaPrimitiveType).apply { isAccessible = true }
         // A 38-minute walk: tomorrow's first train is no option, a ride a little slower still is.
-        assertFalse(worthTaking.invoke(activity, 963 * 60f, 38 * 60f) as Boolean)
-        assertTrue(worthTaking.invoke(activity, 50 * 60f, 38 * 60f) as Boolean)
+        assertFalse(activity.worthTaking(963 * 60f, 38 * 60f))
+        assertTrue(activity.worthTaking(50 * 60f, 38 * 60f))
         // A short walk still leaves a quarter of an hour for a ride.
-        assertTrue(worthTaking.invoke(activity, 20 * 60f, 6 * 60f) as Boolean)
-        assertFalse(worthTaking.invoke(activity, 22 * 60f, 6 * 60f) as Boolean)
+        assertTrue(activity.worthTaking(20 * 60f, 6 * 60f))
+        assertFalse(activity.worthTaking(22 * 60f, 6 * 60f))
 
-        MainActivity::class.java.getDeclaredMethod("showWalkingOnly", String::class.java, Pair::class.java).apply {
-            isAccessible = true
-            invoke(activity, "Destination", 45.09 to 7.6869)
-        }
+        activity.showWalkingOnly("Destination", 45.09 to 7.6869)
         assertTrue(binding.journeyTitle.text.startsWith("Walk"))
         assertEquals(android.view.View.GONE, binding.modeSwitchButton.visibility)
         assertEquals(android.view.View.GONE, binding.alertRow.visibility)
@@ -436,20 +407,15 @@ class BusMapVisibilityTest {
             listOf(trainStart, trainEnd), 0, 1, 0f, 0f, 600f, 34200, 34620)
         val mixed = MixedJourney(bus, train, true, 900f)
         set(activity, "liveVehicles", listOf(vehicle, vehicle.copy(id = "unrelated", routeId = "56U")))
-        MainActivity::class.java.getDeclaredMethod("displayJourney",
-            String::class.java, Pair::class.java, JourneyChoice::class.java,
-            ScheduledTrainJourney::class.java, MixedJourney::class.java,
-            Boolean::class.javaPrimitiveType).apply {
-            isAccessible = true
-            invoke(activity, "Destination", trainEnd.latitude to trainEnd.longitude,
-                bus.copy(estimatedTotalSeconds = 1_500f),
-                train.copy(estimatedTotalSeconds = 1_800f), mixed, false)
-        }
+        activity.displayJourney("Destination", trainEnd.latitude to trainEnd.longitude,
+            bus.copy(estimatedTotalSeconds = 1_500f),
+            train.copy(estimatedTotalSeconds = 1_800f), mixed, false)
 
         val steps = stepTexts(binding)
-        assertTrue(steps.toString(), "Bus 60" in steps)
+        assertTrue(steps.toString(), steps.any { it.startsWith("Bus 60 → ") })
         assertTrue(steps.toString(), steps.any { it.startsWith("R 2121 →") })
-        assertEquals(android.view.View.GONE, binding.alertRow.visibility)
+        // The bus comes first, so there is something to be reminded to leave for.
+        assertEquals(android.view.View.VISIBLE, binding.alertRow.visibility)
         assertEquals(1, binding.map.overlays.filterIsInstance<Marker>()
             .count { it.title == activity.getString(R.string.vehicle_title, "60") })
         assertFalse(binding.map.overlays.filterIsInstance<Marker>()
@@ -481,18 +447,12 @@ class BusMapVisibilityTest {
             550f, finalStop.latitude, finalStop.longitude, estimatedTotalSeconds = 600f)
         val train = ScheduledTrainJourney("2121", "REGIONALE", "Final", trainBoard, finalStop,
             listOf(trainBoard, finalStop), 0, 1, 0f, 0f, 800f, 35_000, 36_000)
-        val display = MainActivity::class.java.getDeclaredMethod("displayJourney",
-            String::class.java, Pair::class.java, JourneyChoice::class.java,
-            ScheduledTrainJourney::class.java, Boolean::class.javaPrimitiveType).apply {
-            isAccessible = true
-        }
-
         // The bus is quicker, but its 550 m walk at the end costs more than the train's extra 200 s.
-        display.invoke(activity, "Final", finalStop.latitude to finalStop.longitude, bus, train, false)
+        activity.displayJourney("Final", finalStop.latitude to finalStop.longitude, bus, train, false)
         assertEquals(train, get(activity, "trainJourneyChoice"))
 
         val busToTheDoor = bus.copy(destinationWalkMetres = 0f)
-        display.invoke(activity, "Final", finalStop.latitude to finalStop.longitude, busToTheDoor, train, false)
+        activity.displayJourney("Final", finalStop.latitude to finalStop.longitude, busToTheDoor, train, false)
         assertEquals(busToTheDoor, get(activity, "journeyChoice"))
         binding.map.onDetach()
     }
@@ -509,7 +469,7 @@ class BusMapVisibilityTest {
         set(activity, "liveVehicles", listOf(
             LiveVehicle("1150U", "60U", null, 45.07, 7.65, null, now, label = "14687"),
             LiveVehicle("9643U", "56U", null, 45.08, 7.66, null, now)))
-        MainActivity::class.java.getDeclaredMethod("renderVehicles").apply { isAccessible = true }.invoke(activity)
+        activity.renderVehicles()
 
         fun tap(route: String): Marker {
             val marker = binding.map.overlays.filterIsInstance<Marker>()
@@ -523,7 +483,8 @@ class BusMapVisibilityTest {
         // Where it heads comes second, then distance and age; the fleet number means nothing to a rider.
         val tapped = tap("60")
         assertEquals(activity.getString(R.string.bus_direction_unavailable), tapped.subDescription)
-        assertTrue(tapped.snippet.contains(" min"))
+        // A place from this very minute is not "1 min ago".
+        assertTrue(tapped.snippet, tapped.snippet.endsWith(activity.getString(R.string.position_just_now)))
         assertFalse(tapped.snippet.contains("14687"))
         assertFalse(tapped.snippet.contains("1150"))
     }

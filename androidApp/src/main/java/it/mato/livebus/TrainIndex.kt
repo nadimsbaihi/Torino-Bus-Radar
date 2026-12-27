@@ -37,9 +37,15 @@ data class ScheduledTrainJourney(
     val dayOffset: Int = 0
 ) {
     val totalWalkingMetres: Float get() = walkingMetres + destinationWalkMetres
+    /** Seconds from now until it leaves; only for a journey that starts with it, whose total counts from now. */
+    val departsInSeconds: Float get() = estimatedTotalSeconds - (arrivalSeconds - departureSeconds) -
+        destinationWalkMetres / DepartureTiming.WALK_METRES_PER_SECOND
     // GTT's metro rides the same timetable path as the trains; its number is the line, "M1".
     val isMetro: Boolean get() = category == TrainIndex.METRO
 }
+
+/** A metro or train ride for another time, with when to leave home for it and when it gets there. */
+internal class PlannedRide(val train: ScheduledTrainJourney, val leave: LocalDateTime, val arrive: LocalDateTime)
 
 /** Scheduled rail: Trenitalia's local trains and GTT's metro, both from their timetables. */
 class TrainIndex private constructor(private val trips: List<TrainTrip>) {
@@ -52,6 +58,11 @@ class TrainIndex private constructor(private val trips: List<TrainTrip>) {
         val byDate = HashMap<String, MutableList<TrainTrip>>()
         for (trip in trips) for (date in trip.activeDates) byDate.getOrPut(date) { ArrayList() }.add(trip)
         byDate
+    }
+
+    /** The last day the timetable knows of. */
+    val lastDate: java.time.LocalDate by lazy {
+        trips.mapNotNull { it.activeDates.maxOrNull() }.maxOrNull()?.let { java.time.LocalDate.parse(it, DATE) } ?: java.time.LocalDate.MIN
     }
 
     /**
@@ -73,7 +84,7 @@ class TrainIndex private constructor(private val trips: List<TrainTrip>) {
     ): ScheduledTrainJourney? {
         val context = currentCoroutineContext()
         val today = now.toLocalDate()
-        val secondsSinceMidnight = now.hour * 3600 + now.minute * 60 + now.second
+        val nowEpoch = epochSeconds(now)
         // Walks are per stop, not per trip: ask once.
         val originWalks = HashMap<String, Float>()
         val destinationWalks = HashMap<String, Float>()
@@ -81,11 +92,10 @@ class TrainIndex private constructor(private val trips: List<TrainTrip>) {
         var best: ScheduledTrainJourney? = null
         var bestScore = Float.POSITIVE_INFINITY
         for (dayOffset in -1..1) {
-            // Tomorrow only matters when nothing is left today.
-            if (dayOffset == 1 && best != null) break
-            val trips = tripsByDate[today.plusDays(dayOffset.toLong()).format(DATE)] ?: continue
+            val serviceDate = today.plusDays(dayOffset.toLong())
+            val trips = tripsByDate[serviceDate.format(DATE)] ?: continue
             // Seconds since the start of the service day this timetable belongs to.
-            val nowSeconds = secondsSinceMidnight - dayOffset * SECONDS_PER_DAY
+            val nowSeconds = (nowEpoch - serviceDayOriginEpochSeconds(serviceDate)).toInt()
             for (trip in trips) {
                 context.ensureActive()
                 for (boardIndex in trip.stops.indices) {
@@ -105,6 +115,7 @@ class TrainIndex private constructor(private val trips: List<TrainTrip>) {
                             walkFromDestination?.invoke(exit.latitude, exit.longitude)
                                 ?: distance(destinationLatitude, destinationLongitude, exit)
                         }
+                        if (destinationWalk > walkingPreference.maxStationWalkMetres) continue
                         val total = (exit.arrivalSeconds - nowSeconds) + destinationWalk / WALKING_SPEED
                         val score = walkingPreference.score(total, walkMetres + destinationWalk)
                         if (score >= bestScore) continue
@@ -132,8 +143,82 @@ class TrainIndex private constructor(private val trips: List<TrainTrip>) {
         return best
     }
 
+    /** The ride that has the rider there by [by] and lets them leave last, not before [now]; its times count from then. */
+    internal suspend fun planArrivingBy(
+        by: LocalDateTime, now: LocalDateTime, walkFromOrigin: (Double, Double) -> Float,
+        walkFromDestination: (Double, Double) -> Float, preference: WalkingPreference
+    ): PlannedRide? {
+        val train = lastRideBy(by, now, walkFromOrigin, walkFromDestination, preference) ?: return null
+        val total = train.walkingMetres / WALKING_SPEED + BOARDING_MARGIN +
+            (train.arrivalSeconds - train.departureSeconds) + train.destinationWalkMetres / WALKING_SPEED
+        val arriveEpoch = epochSeconds(by) - train.estimatedTotalSeconds.toLong()
+        return PlannedRide(train.copy(estimatedTotalSeconds = total),
+            localDateTimeOf(arriveEpoch - total.toLong()), localDateTimeOf(arriveEpoch))
+    }
+
+    /** The run to take to arrive before [by], leaving after [now]; its total is the time to spare before [by]. */
+    private suspend fun lastRideBy(
+        by: LocalDateTime, now: LocalDateTime, walkFromOrigin: (Double, Double) -> Float,
+        walkFromDestination: (Double, Double) -> Float, preference: WalkingPreference
+    ): ScheduledTrainJourney? {
+        val context = currentCoroutineContext()
+        val byEpoch = epochSeconds(by)
+        val untilThen = byEpoch - epochSeconds(now)
+        val originWalks = stations.associate { it.id to walkFromOrigin(it.latitude, it.longitude) }
+            .filterValues { it <= preference.maxStationWalkMetres }
+        val destinationWalks = stations.associate { it.id to walkFromDestination(it.latitude, it.longitude) }
+            .filterValues { it <= preference.maxStationWalkMetres }
+        var best: ScheduledTrainJourney? = null
+        var bestScore = Float.POSITIVE_INFINITY
+        for (dayOffset in -1..0) {
+            val serviceDate = by.toLocalDate().plusDays(dayOffset.toLong())
+            val bySeconds = (byEpoch - serviceDayOriginEpochSeconds(serviceDate)).toInt()
+            for (trip in tripsOn(serviceDate)) {
+                context.ensureActive()
+                trip.stops.forEachIndexed { boardIndex, board ->
+                    val walk = originWalks[board.id] ?: return@forEachIndexed
+                    // Seconds before [by] at which the rider has to leave.
+                    val leave = bySeconds - board.departureSeconds + walk / WALKING_SPEED + BOARDING_MARGIN
+                    if (leave > untilThen || leave > LONGEST_AHEAD_SECONDS) return@forEachIndexed
+                    for (exitIndex in boardIndex + 1 until trip.stops.size) {
+                        val exit = trip.stops[exitIndex]
+                        val destinationWalk = destinationWalks[exit.id] ?: continue
+                        val spare = bySeconds - exit.arrivalSeconds - destinationWalk / WALKING_SPEED
+                        val score = preference.score(leave, walk + destinationWalk)
+                        if (spare < 0f || score >= bestScore) continue
+                        bestScore = score
+                        best = ScheduledTrainJourney(trip.number, trip.category, trip.headsign, board, exit, trip.stops,
+                            boardIndex, exitIndex, walk, destinationWalk, spare, board.departureSeconds, exit.arrivalSeconds)
+                    }
+                }
+            }
+        }
+        return best
+    }
+
     /** The scheduled runs of a service date, for planners that combine them with other vehicles. */
     internal fun tripsOn(date: java.time.LocalDate): List<TrainTrip> = tripsByDate[date.format(DATE)].orEmpty()
+
+    /** A run due to leave a station: its line, where it goes, and when by the clock. */
+    class Departure(val line: String, val headsign: String, val seconds: Int, val inSeconds: Int)
+
+    /** The next [perDirection] runs each way from [stationId]; the timetable is all there is for the metro. */
+    fun departuresFrom(stationId: String, now: LocalDateTime = now(), perDirection: Int = 3): List<Departure> {
+        val nowEpoch = epochSeconds(now)
+        return (-1..1).flatMap { dayOffset ->
+            // A run after midnight still belongs to yesterday's timetable; late at night tomorrow's first runs follow.
+            val serviceDate = now.toLocalDate().plusDays(dayOffset.toLong())
+            val nowSeconds = (nowEpoch - serviceDayOriginEpochSeconds(serviceDate)).toInt()
+            tripsOn(serviceDate).mapNotNull { trip ->
+                val index = trip.stops.indexOfFirst { it.id == stationId }
+                // Nobody boards where the run ends.
+                val stop = trip.stops.getOrNull(index)?.takeIf { index < trip.stops.lastIndex } ?: return@mapNotNull null
+                Departure(trip.number, trip.headsign, stop.departureSeconds, stop.departureSeconds - nowSeconds)
+                    .takeIf { it.inSeconds >= 0 }
+            }
+        }.groupBy { it.headsign }.values.flatMap { runs -> runs.sortedBy { it.inSeconds }.take(perDirection) }
+            .sortedBy { it.inSeconds }
+    }
 
     internal data class TrainTrip(
         val number: String,
@@ -146,9 +231,20 @@ class TrainIndex private constructor(private val trips: List<TrainTrip>) {
     companion object {
         private const val WALKING_SPEED = 1.2f
         private const val BOARDING_MARGIN = 120f
+        // A run that has the rider there this long before is no answer to "by nine".
+        private const val LONGEST_AHEAD_SECONDS = 6 * 3600f
         private const val SECONDS_PER_DAY = 86_400
         // Timetables are in local time whatever the phone's clock is set to.
-        private val ROME = ZoneId.of("Europe/Rome")
+        internal val ROME = ZoneId.of("Europe/Rome")
+
+        // GTFS anchors a service day at local noon minus 12 hours, so times stay exact across DST changes.
+        internal fun serviceDayOriginEpochSeconds(date: java.time.LocalDate): Long =
+            date.atTime(12, 0).atZone(ROME).minusHours(12).toEpochSecond()
+
+        internal fun epochSeconds(at: LocalDateTime): Long = at.atZone(ROME).toEpochSecond()
+
+        internal fun localDateTimeOf(epochSeconds: Long): LocalDateTime =
+            java.time.Instant.ofEpochSecond(epochSeconds).atZone(ROME).toLocalDateTime()
 
         fun now(): LocalDateTime = LocalDateTime.now(ROME)
         private val DATE = DateTimeFormatter.BASIC_ISO_DATE

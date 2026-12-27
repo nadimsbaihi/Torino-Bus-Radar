@@ -1,21 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.textfield.TextInputLayout
+<!-- The frame holds the margins: a dialog drops those of its outermost view. -->
+<FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="24dp"
-    android:layout_marginTop="8dp"
-    android:hint="@string/start_search_hint"
-    app:endIconMode="clear_text">
+    android:paddingHorizontal="24dp"
+    android:paddingTop="8dp">
 
-    <AutoCompleteTextView
-        android:id="@+id/pickStartInput"
+    <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:imeOptions="actionSearch"
-        android:inputType="textPostalAddress"
-        android:maxLines="1"
-        android:popupBackground="@drawable/bg_popup"
-        android:singleLine="true" />
-</com.google.android.material.textfield.TextInputLayout>
+        app:endIconMode="clear_text">
+
+        <AutoCompleteTextView
+            android:id="@+id/pickStartInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/start_search_hint"
+            android:imeOptions="actionSearch|flagNoExtractUi"
+            android:inputType="textPostalAddress"
+            android:maxLines="1"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="14dp"
+            android:popupBackground="@drawable/bg_popup"
+            android:singleLine="true" />
+    </com.google.android.material.textfield.TextInputLayout>
+</FrameLayout>

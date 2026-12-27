@@ -5,8 +5,9 @@ Usage: build_data_release.py OUT_DIR INDEX.json [INDEX.json ...] [--previous MAN
 
 Writes OUT_DIR/NAME.json.gz for each index and OUT_DIR/manifest.json, which tells the app, for each
 file, the asset to download, the SHA-256 of the unpacked JSON and the layout ("schema") it uses.
-With --previous, an index whose checksum equals the previously published one is left out, and when
-none changed nothing is written and "changed=false" is printed; otherwise "changed=true".
+With --previous, if no index checksum changed compared with the previous manifest, nothing is written
+and "changed=false" is printed; if any index changed, all indexes and a new manifest.json are written
+and "changed=true" is printed.
 Compression is deterministic, so the same index always gives the same asset.
 """
 import datetime
@@ -27,7 +28,10 @@ def check(path, data):
         if key in root:
             if len(root[key]) < minimum:
                 raise SystemExit(f"{path.name}: only {len(root[key])} {key}, refusing to publish")
-            return root.get("version", 1)
+            version = root.get("version", 1)
+            if not isinstance(version, int) or isinstance(version, bool):
+                raise SystemExit(f"{path.name}: version is not an integer, refusing to publish")
+            return version
     raise SystemExit(f"{path.name}: neither patterns nor trips, refusing to publish")
 
 

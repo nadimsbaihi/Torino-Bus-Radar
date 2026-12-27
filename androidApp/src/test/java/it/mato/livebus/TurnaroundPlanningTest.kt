@@ -135,8 +135,7 @@ class TurnaroundPlanningTest {
                 45.001, 7.0, turnaround = turnaround)
             MainActivity::class.java.getDeclaredField("journeyChoice")
                 .apply { isAccessible = true }.set(activity, choice)
-            return MainActivity::class.java.getDeclaredMethod("activeBusNeedsReplan", List::class.java)
-                .apply { isAccessible = true }.invoke(activity, listOf(bus)) as Boolean
+            return activity.activeBusNeedsReplan(listOf(bus))
         }
 
         assertFalse(needsReplan(Turnaround("out", 400f)))

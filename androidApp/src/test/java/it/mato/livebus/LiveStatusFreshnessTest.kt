@@ -1,9 +1,9 @@
 package it.mato.livebus
 
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
@@ -14,15 +14,15 @@ import org.robolectric.annotation.SQLiteMode
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.LEGACY)
 class LiveStatusFreshnessTest {
+    @get:Rule val screens = Screens()
+
     private fun suffix(seconds: Long): String {
         // Without the first-visit tips: under the legacy looper their card's bottom inset re-enters
         // the coordinator's pre-draw, which a phone never does.
         org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("active_journey", 0).edit()
             .putBoolean("hints_seen", true).commit()
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        val method = MainActivity::class.java.getDeclaredMethod("freshnessSuffix", Long::class.javaPrimitiveType)
-            .apply { isAccessible = true }
-        return method.invoke(activity, seconds) as String
+        val activity = screens.build().setup().get()
+        return activity.freshnessSuffix(seconds)
     }
 
     @Test fun aFreshFetchReadsAsPlainLive() {

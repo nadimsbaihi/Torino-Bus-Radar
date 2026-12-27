@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.osmdroid.mapsforge.MapsForgeTileSource
 import org.osmdroid.util.MapTileIndex
+import org.osmdroid.views.MapView
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -41,6 +42,25 @@ class OfflineMapRenderTest {
         assertEquals("map-theme-night.xml", MapTheme.fileName(true))
         val city = (RuntimeEnvironment.getApplication() as MatoApplication).offlineCity
         assertNotEquals(MapTheme.cacheKey(city, false), MapTheme.cacheKey(city, true))
+    }
+
+    @Test fun searchablePlacesCanBeDrawnOverTheOfflineMap() {
+        val context = RuntimeEnvironment.getApplication() as MatoApplication
+        val museum = context.offlineCity.mapPlaces.first { it.label == "Museo del carcere Le Nuove" }
+        val map = MapView(context)
+        try {
+            map.layout(0, 0, 512, 512)
+            map.controller.setZoom(19.0)
+            map.controller.setCenter(museum)
+            val bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+            OfflinePlaceOverlay(listOf(museum), night = false, density = 1f)
+                .draw(Canvas(bitmap), map, false)
+            assertTrue((220 until 250).any { y ->
+                (150 until 350).any { x -> Color.alpha(bitmap.getPixel(x, y)) > 0 }
+            })
+        } finally {
+            map.onDetach()
+        }
     }
 
     @Test @Config(qualifiers = "night") fun nightConfigurationIsDetected() {

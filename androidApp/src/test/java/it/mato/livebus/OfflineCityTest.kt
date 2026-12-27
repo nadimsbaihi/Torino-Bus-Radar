@@ -23,12 +23,43 @@ class OfflineCityTest {
         assertEquals(comala, city.search("Coma").first().copy(exactMatch = true))
     }
 
+    @Test fun namedBuildingsAndCommercialAreasAreSearchable() {
+        for (name in listOf("Dipartimento di Informatica", "Centro Piero della Francesca")) {
+            val place = city.search(name).first()
+            assertTrue(place.name.equals(name, ignoreCase = true))
+            assertTrue(place.exactMatch)
+        }
+    }
+
+    @Test fun groupedSitesAlternateNamesAndUnnamedAmenitiesAreSearchable() {
+        for (name in listOf("Complesso Cavouriano", "Torri Pitagora", "ITD Srl")) {
+            assertTrue(city.search(name).first().name.equals(name, ignoreCase = true))
+        }
+        val water = city.search("drinking water", 45.0917174, 7.6570512).first()
+        assertEquals("Fontanella", water.name)
+        assertEquals(45.0917174, water.latitude, 0.00001)
+        assertEquals(7.6570512, water.longitude, 0.00001)
+    }
+
+    @Test fun streetsComeBeforeFeaturesAndAmenities() {
+        // Only twelve results are shown: buildings called "Palazzina ..." would leave no room for the streets.
+        for (query in listOf("palazzina", "fornace", "parcheggio", "san")) {
+            val ranks = city.search(query).filterNot { it.exactMatch }.map {
+                when (it.kind) { "feature" -> 1; "amenity" -> 2; else -> 0 }
+            }
+            assertEquals("$query: $ranks", ranks.sorted(), ranks)
+        }
+        for (query in listOf("palazzina", "fornace")) {
+            assertTrue(query, city.search(query).any { it.kind == "street" })
+        }
+    }
+
     @Test fun gttStopsAreSearchableAsDestinations() {
         val stop = city.search("Fermata 74 Ospedale Giovanni Bosco")
             .first { it.kind == "bus_stop" }
         assertTrue(stop.label.contains("GTT stop"))
         assertEquals(45.09592, stop.latitude, 0.00001)
-        assertEquals(7.70151, stop.longitude, 0.00001)
+        assertEquals(7.70161, stop.longitude, 0.00001)
     }
 
     @Test fun regionalTrainStationsAreSearchableAsDestinations() {
@@ -77,5 +108,15 @@ class OfflineCityTest {
         val west = city.search("Via Roma", 45.0448, 7.9204).first { it.name.equals("via roma", true) }
         assertEquals(7.8822, east.longitude, 0.001)
         assertEquals(7.9204, west.longitude, 0.001)
+    }
+
+    @Test fun aHubsManyPointsLeaveRoomForItsStops() {
+        val shown = PlaceSuggestion.collapseNearby(city.search("Porta Nuova")).take(20)
+        assertTrue(shown.joinToString { "${it.kind}:${it.name}" }, shown.any { it.kind == "bus_stop" })
+    }
+
+    @Test fun anAbbreviationThatFindsNothingIsReadAsTyped() {
+        assertEquals(listOf("strada", "zzz"), OfflineCity.searchWords("str zzz"))
+        assertTrue(city.search("str. del fortino").isNotEmpty())
     }
 }

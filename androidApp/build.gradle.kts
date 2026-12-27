@@ -11,8 +11,8 @@ android {
         applicationId = "it.torinobusradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.environmentVariable("MATO_VERSION_CODE").orNull?.toInt() ?: 1
-        versionName = providers.environmentVariable("MATO_VERSION_NAME").orNull ?: "0.2.1"
+        versionCode = providers.environmentVariable("MATO_VERSION_CODE").orNull?.toIntOrNull() ?: 1
+        versionName = providers.environmentVariable("MATO_VERSION_NAME").orNull ?: "0.5.0"
     }
 
     buildFeatures {
@@ -26,7 +26,7 @@ android {
         // and one worker for the whole suite fills even 2 GB as classes are added, so it is renewed.
         unitTests.all {
             it.maxHeapSize = "2g"
-            it.setForkEvery(20)
+            it.setForkEvery(10)
             // The screen tests must not depend on whether, or when, GTT's live feed answers.
             it.systemProperty("torinobusradar.offline", "true")
         }

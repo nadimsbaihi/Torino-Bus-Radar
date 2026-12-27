@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Build the compact direction/stop index consumed by the Android app."""
+"""Build the compact direction/stop index consumed by the Android app.
+
+Usage: build_transit_index.py GTFS.zip transit_index.json [bus_times.json]
+
+With a third argument it also writes when every run of every pattern leaves and how long it takes from
+stop to stop, for journeys planned ahead. It is a file of its own, as the app reads it only for those.
+"""
 
 import csv
 import json
@@ -123,7 +129,7 @@ def add_successors(patterns, trip_blocks, trip_span, stops):
     for pattern_id, successors in followers.items():
         best_id, links = max(successors.items(), key=lambda item: (len(item[1]), item[0]))
         # Split between two successors is a guess, not a timetable.
-        if len(links) * 2 < sum(len(found) for found in successors.values()):
+        if len(links) * 2 <= sum(len(found) for found in successors.values()):
             continue
         waits = sorted(wait for _, wait in links)
         by_id[pattern_id]["next"] = {
@@ -154,20 +160,49 @@ def mark_duty_ends(patterns, trip_blocks, trip_span):
             pattern["last"].sort()
 
 
-def main(source, output):
+def bus_times(patterns, trip_times, trip_services, services, metro=()):
+    """pattern id -> [[seconds between stops, {service number: [departures]}], ...].
+
+    Most runs of a pattern share their times between stops, so each distinct set is written once
+    with the departures that use it. Service numbers index the list of services. Routes in [metro]
+    are left out: the app plans those with the trains, from an index of their own.
+    """
+    numbers = {service: number for number, service in enumerate(services)}
+    result = {}
+    for pattern in patterns:
+        if pattern["routeId"] in metro:
+            continue
+        profiles = defaultdict(lambda: defaultdict(list))
+        for trip_id in pattern["tripIds"]:
+            times, service = trip_times.get(trip_id), trip_services[trip_id]
+            if service not in numbers or not times or len(times) != len(pattern["stops"]):
+                continue
+            clock = [seconds for _, seconds in sorted(times)]
+            steps = tuple(later - earlier for earlier, later in zip(clock, clock[1:]))
+            if min(steps) >= 0:
+                profiles[steps][numbers[service]].append(clock[0])
+        if profiles:
+            result[pattern["id"]] = [
+                [list(steps), {str(number): sorted(starts) for number, starts in sorted(runs.items())}]
+                for steps, runs in sorted(profiles.items())
+            ]
+    return result
+
+
+def main(source, output, times_output=None):
     with zipfile.ZipFile(source) as archive:
         routes = {row["route_id"]: row for row in rows(archive, "routes.txt")}
         stops = {
             row["stop_id"]: {
                 "id": row["stop_id"],
                 "name": row["stop_name"].strip(),
-                "lat": round(float(row["stop_lat"]), 6),
-                "lon": round(float(row["stop_lon"]), 6),
+                "lat": round(float(row["stop_lat"].strip()), 6),
+                "lon": round(float(row["stop_lon"].strip()), 6),
                 # The number on the stop's sign, which the MATO live feed names a bus's next stop by.
                 **({"code": row["stop_code"].strip()} if row.get("stop_code", "").strip() else {}),
             }
             for row in rows(archive, "stops.txt")
-            if row["stop_lat"] and row["stop_lon"]
+            if row.get("stop_lat", "").strip() and row.get("stop_lon", "").strip()
         }
         shapes = read_shapes(archive)
 
@@ -178,10 +213,10 @@ def main(source, output):
         trip_services = {}
         for trip in rows(archive, "trips.txt"):
             key = (
-                trip["route_id"],
-                trip["direction_id"],
-                trip["trip_headsign"].strip(),
-                trip["shape_id"],
+                trip.get("route_id", ""),
+                trip.get("direction_id", ""),
+                trip.get("trip_headsign", "").strip(),
+                trip.get("shape_id", ""),
             )
             trip_keys[trip["trip_id"]] = key
             trip_services[trip["trip_id"]] = trip.get("service_id", "")
@@ -189,6 +224,7 @@ def main(source, output):
                 trip_blocks[trip["trip_id"]] = (trip["block_id"], trip.get("service_id", ""))
 
         trip_stops = defaultdict(list)
+        trip_times = defaultdict(list)
         # trip -> [first sequence, departure there, last sequence, arrival there]
         trip_span = {}
         for stop_time in rows(archive, "stop_times.txt"):
@@ -196,12 +232,16 @@ def main(source, output):
             if trip_id in trip_keys and stop_time["stop_id"] in stops:
                 sequence = int(stop_time["stop_sequence"])
                 trip_stops[trip_id].append((sequence, stop_time["stop_id"]))
+                departure = (stop_time.get("departure_time") or "").strip() or None
+                arrival = (stop_time.get("arrival_time") or "").strip() or None
+                if times_output and (departure or arrival):
+                    trip_times[trip_id].append((sequence, clock_seconds(departure or arrival)))
                 if trip_id in trip_blocks:
                     span = trip_span.setdefault(trip_id, [sequence, None, sequence, None])
                     if sequence <= span[0] or span[1] is None:
-                        span[0], span[1] = sequence, stop_time["departure_time"]
+                        span[0], span[1] = sequence, departure
                     if sequence >= span[2] or span[3] is None:
-                        span[2], span[3] = sequence, stop_time["arrival_time"]
+                        span[2], span[3] = sequence, arrival
 
         # (route, direction, headsign, shape) -> {stop id sequence: trip ids}
         variants = defaultdict(lambda: defaultdict(list))
@@ -252,7 +292,7 @@ def main(source, output):
         used = {pattern["shape"] for pattern in patterns if "shape" in pattern}
         shapes = {shape_id: shapes[shape_id] for shape_id in sorted(used)}
         # The days each pattern runs: the 67 goes to Borgo Vittoria only on Sundays and holidays.
-        dates = service_dates(archive)
+        dates = {service: days for service, days in service_dates(archive).items() if days}
         for pattern in patterns:
             pattern["services"] = sorted({trip_services[trip_id] for trip_id in pattern["tripIds"]}
                                          & dates.keys())
@@ -270,7 +310,24 @@ def main(source, output):
         encoding="utf-8",
     )
     print(f"Wrote {len(patterns)} patterns to {output}")
+    if times_output:
+        metro = {route_id for route_id, row in routes.items() if row.get("route_type", "").strip() == "1"}
+        runs = bus_times(patterns, trip_times, trip_services, services, metro)
+        # The metro's services, and any left with no run, would claim days on which no bus is known.
+        used = sorted({number for profiles in runs.values() for _, starts in profiles for number in starts}, key=int)
+        renumbered = {number: str(index) for index, number in enumerate(used)}
+        for profiles in runs.values():
+            for profile in profiles:
+                profile[1] = {renumbered[number]: starts for number, starts in profile[1].items()}
+        dates = list(services.values())
+        Path(times_output).parent.mkdir(parents=True, exist_ok=True)
+        Path(times_output).write_text(
+            json.dumps({"version": 1, "services": [dates[int(number)] for number in used], "patterns": runs},
+                       ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        print(f"Wrote the times of {len(runs)} patterns to {times_output}")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:4])

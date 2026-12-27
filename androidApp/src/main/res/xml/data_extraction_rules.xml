@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12 and later. Where the rider goes never reaches a cloud backup. Moving straight to a new
+    phone may still bring saved places and recents along, while skipping transient caches and timetables.
+    Older versions: backup_rules.xml. Keep cloud-backup lists the same.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="saved_places.xml" />
+        <exclude domain="sharedpref" path="recent_destinations.xml" />
+        <exclude domain="sharedpref" path="bus_alert.xml" />
+        <exclude domain="sharedpref" path="data_updates.xml" />
+        <exclude domain="sharedpref" path="app_updates.xml" />
+        <exclude domain="sharedpref" path="osmdroid.xml" />
+        <exclude domain="file" path="data" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="bus_alert.xml" />
+        <exclude domain="sharedpref" path="data_updates.xml" />
+        <exclude domain="sharedpref" path="app_updates.xml" />
+        <exclude domain="sharedpref" path="osmdroid.xml" />
+        <exclude domain="file" path="data" />
+    </device-transfer>
+</data-extraction-rules>
