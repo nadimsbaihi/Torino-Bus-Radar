@@ -116,7 +116,7 @@ class TimetableFallbackTest {
         repeat(5) { assertFalse(activity.activeBusNeedsReplan(emptyList())) }
         assertTrue(activity.liveBusTakesOver(emptyList()))
         // On foot the notice is not about anything on screen.
-        activity.selectWalkingMode(frame = false)
+        activity.showWalk(activity.plannedDestination!!.second, frame = false)
         assertEquals(View.GONE, activity.binding.journeyNotice.visibility)
     }
 

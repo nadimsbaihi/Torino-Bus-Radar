@@ -12,6 +12,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.CompoundButton
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.location.LocationServices
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.snackbar.Snackbar
@@ -28,6 +30,7 @@ import it.mato.livebus.databinding.ActivityMainBinding
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.osmdroid.mapsforge.MapsForgeTileSource
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.Projection
@@ -76,10 +79,22 @@ class MainActivity : AppCompatActivity() {
     internal var journeyChoice: JourneyChoice? = null
     internal var trainJourneyChoice: ScheduledTrainJourney? = null
     internal var mixedJourneyChoice: MixedJourney? = null
-    // What the planner offered for the journey on screen, and which of those is showing.
-    internal var journeyOptions: List<JourneyOption> = emptyList()
-    internal var selectedOption = -1
-    // Elapsed-realtime the options' times count from, and the shown journey's (null: not to be kept current).
+    // The trips to pick from, the elapsed-realtime their times count from (null: not to be kept current),
+    // and what is said under them. The first is on the map until the rider opens one: [openRide].
+    internal var trips: List<Trip> = emptyList()
+    internal var tripsAsOf: Long? = null
+    @StringRes internal var tripNote: Int? = null
+    internal var openRide: Trip? = null
+    // The panel's other tab: the live buses that bring the rider closer, with times from [radarAt].
+    internal var radarTab = false
+    // The panel is showing the ride the rider is on.
+    internal var rideShown = false
+    // The trip that was open when the screen was rebuilt, to be opened again once there is a plan.
+    internal var tripToReopen: String? = null
+    internal var radarBuses: List<RadarBus> = emptyList()
+    internal var radarAt = 0L
+    internal var radarJob: Job? = null
+    // Elapsed-realtime the trips were planned at, and the shown journey's times count from.
     internal var optionsPlannedAt: Long? = null
     internal var journeyTimesAsOf: Long? = null
     // Buses of the line behind the one planned, for a reminder when that one is too soon.
@@ -90,11 +105,7 @@ class MainActivity : AppCompatActivity() {
     internal var trackingJob: Job? = null
     internal var plannedDestination: Pair<String, Pair<Double, Double>>? = null
     internal var walkingMode = false
-    // Walking beats the ride to this destination; the journey then opens on the walk.
-    internal var walkingIsFaster = false
     internal var zoomButtonsHidden = false
-    // Where the rider chose to ride although walking is quicker, so live updates keep the ride.
-    internal var rideAnywayTo: GeoPoint? = null
     internal var directWalkingMetres = 0f
     internal var directWalkingSeconds = 0f
     internal var walkingFromOrigin: WalkGraph.Distances? = null
@@ -153,7 +164,9 @@ class MainActivity : AppCompatActivity() {
     internal var stopWindow: StopArrivalsWindow? = null
     /** Reads the whole timetable the first time: ask for it off the main thread. */
     internal val stopDirectory by lazy { StopDirectory(transitIndex.patterns) }
-    internal var stopOverlay: StopOverlay? = null
+    /** Set while the list of incoming buses is open: each feed brings it up to date. */
+    internal var refreshIncomingBuses: (() -> Unit)? = null
+    internal var incomingJob: Job? = null
     internal var lineOverlays: List<Overlay> = emptyList()
     internal var lineJob: Job? = null
     internal var openStop: TransitStop? = null
@@ -205,13 +218,13 @@ class MainActivity : AppCompatActivity() {
 
         setupMap(savedInstanceState)
         setupJourneySheet()
+        setupTrips()
         setupBackNavigation()
         setupDestinationPicker()
         setupSearchPresets()
         setupRouteCard()
         setupAppMenu()
         setupMapFilterPill()
-        addStopsToMap()
         setupHints()
         updateWhenChip()
         binding.mapAttribution.setOnClickListener { Credits.show(this) }
@@ -227,16 +240,6 @@ class MainActivity : AppCompatActivity() {
         binding.liveStatus.setOnClickListener { startRefreshing(forceRefresh = true) }
         binding.alertButton.setOnClickListener { if (isAlertActive()) stopAlert() else requestAlert() }
         binding.spareButton.setOnClickListener { chooseSpareTime() }
-        binding.modeSwitchButton.setOnClickListener {
-            planningJob?.cancel()
-            if (walkingMode) {
-                rideAnywayTo = directDestination
-                selectBusMode()
-            } else {
-                rideAnywayTo = null
-                selectWalkingMode()
-            }
-        }
         binding.closeJourneyButton.setOnClickListener { closeJourney() }
         binding.refreshJourneyButton.setOnClickListener { refreshJourney() }
         // What a screen being rebuilt was opened for has been dealt with; its journey comes back below.
@@ -257,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         savedPlaces.publishShortcuts()
         updates.checkForUpdate()
         updates.checkForData()
+        lifecycleScope.launch { TerminusWaitStore.refresh(applicationContext) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -273,6 +277,7 @@ class MainActivity : AppCompatActivity() {
         super.onRestoreInstanceState(savedInstanceState)
         binding.destinationInput.dismissDropDown()
         val name = savedInstanceState.getString(GOING_TO) ?: return
+        tripToReopen = savedInstanceState.getString(OPEN_TRIP)
         savedInstanceState.getString(STARTING_FROM)?.let { start ->
             customStart = CustomStart(start, GeoPoint(savedInstanceState.getDouble(START_LATITUDE),
                 savedInstanceState.getDouble(START_LONGITUDE)))
@@ -281,8 +286,6 @@ class MainActivity : AppCompatActivity() {
             travelTime = TravelTime(LocalDateTime.parse(it), savedInstanceState.getBoolean(TRAVEL_ARRIVE_BY))
             updateWhenChip()
         }
-        if (savedInstanceState.getBoolean(RIDE_ANYWAY)) rideAnywayTo =
-            GeoPoint(savedInstanceState.getDouble(GOING_LATITUDE), savedInstanceState.getDouble(GOING_LONGITUDE))
         goToMapPoint(GeoPoint(savedInstanceState.getDouble(GOING_LATITUDE), savedInstanceState.getDouble(GOING_LONGITUDE)),
             name.takeIf { MapPin.parse(it) == null })
     }
@@ -348,6 +351,11 @@ class MainActivity : AppCompatActivity() {
             }
             shownLine != null -> {
                 clearShownLine()
+                true
+            }
+            // One trip was opened from a list, or the radar, which is still there behind it.
+            journeyOpen && openRide != null && trips.isNotEmpty() -> {
+                backToTrips()
                 true
             }
             journeyOpen -> {
@@ -467,7 +475,8 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.menuSavedPlaces -> showAllSavedPlaces()
                 R.id.menuClearRecents -> clearRecentDestinations()
-                R.id.menuNearbyStops -> showNearbyStops()
+                R.id.menuIncomingBuses -> showIncomingBuses()
+                R.id.menuRadar -> toggleRadar()
                 R.id.menuHowTo -> showHints()
                 R.id.menuMapLayer -> chooseMapLayer()
                 R.id.menuAppearance -> chooseAppearance()
@@ -488,6 +497,10 @@ class MainActivity : AppCompatActivity() {
     /** Each map setting shows what it is set to, so the menu answers "how is it now?" before a tap. */
     internal fun showMenuValues() {
         val menu = binding.sideMenu.menu
+        menu.findItem(R.id.menuRadar).run {
+            (actionView as? CompoundButton)?.isChecked = radarTab
+            contentDescription = "$title, ${getString(if (radarTab) R.string.switch_on else R.string.switch_off)}"
+        }
         fun value(id: Int, text: CharSequence, spoken: CharSequence = text) {
             val item = menu.findItem(id)
             (item.actionView as? TextView)?.text = text
@@ -541,8 +554,8 @@ class MainActivity : AppCompatActivity() {
         // The box may hold the start of another search by now.
         val name = plannedDestination?.takeIf { (_, at) -> at.first == going.latitude && at.second == going.longitude }?.first
             ?: binding.destinationInput.text.toString()
+        openRide?.let { outState.putString(OPEN_TRIP, it.signature()) }
         outState.putString(GOING_TO, name.substringBefore(" · ").trim())
-        outState.putBoolean(RIDE_ANYWAY, rideAnywayTo == going)
         outState.putDouble(GOING_LATITUDE, going.latitude)
         outState.putDouble(GOING_LONGITUDE, going.longitude)
         travelTime?.let {
@@ -575,6 +588,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         BusSpeedStore.save(applicationContext, force = true)
+        TerminusWaitStore.save(applicationContext)
         binding.map.onPause()
         super.onPause()
     }
@@ -594,6 +608,7 @@ class MainActivity : AppCompatActivity() {
         const val MAP_ZOOM = "map_zoom"
         const val YOU_LATITUDE = "you_latitude"
         const val YOU_LONGITUDE = "you_longitude"
+        const val OPEN_TRIP = "open_trip"
         const val GOING_TO = "going_to"
         const val GOING_LATITUDE = "going_latitude"
         const val GOING_LONGITUDE = "going_longitude"
@@ -602,7 +617,6 @@ class MainActivity : AppCompatActivity() {
         const val START_LONGITUDE = "start_longitude"
         const val TRAVEL_TIME = "travel_time"
         const val TRAVEL_ARRIVE_BY = "travel_arrive_by"
-        const val RIDE_ANYWAY = "ride_anyway"
         const val HINTS_SEEN = "hints_seen"
         const val COURSE_HINT_SEEN = "course_hint_seen"
     }

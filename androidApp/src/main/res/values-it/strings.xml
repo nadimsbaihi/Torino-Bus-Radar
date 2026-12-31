@@ -3,11 +3,8 @@
     <string name="planning_journey">Calcolo del percorso…</string>
     <string name="transit_summary">Mezzi · ~%1$d min</string>
     <string name="walk_summary">A piedi · ~%1$d min</string>
-    <string name="option_best">Migliore</string>
-    <string name="option_fewest_changes">Meno cambi</string>
     <string name="option_fastest">Più veloce</string>
     <string name="option_least_walking">Meno a piedi</string>
-    <string name="option_label">%1$s · %2$d min</string>
     <string name="include_trains">Includi i treni nei percorsi</string>
     <string name="enter_destination">Inserisci un luogo o un indirizzo a Torino</string>
     <string name="bus_turnaround_note">Il %1$s riparte dal capolinea tra ~%2$d min</string>
@@ -181,7 +178,7 @@
     <string name="how_to_use">Come si usa</string>
     <string name="hint_search">Cerca una destinazione, una fermata o il numero di una linea</string>
     <string name="hint_tap_bus">Tocca un bus per vedere il suo percorso e le prossime fermate</string>
-    <string name="hint_tap_stop">Ingrandisci la mappa e tocca una fermata per vedere i prossimi bus</string>
+    <string name="hint_incoming">Bus in arrivo, nel menu, elenca i prossimi vicino a te</string>
     <string name="hint_long_press">Tieni premuto sulla mappa per andare in quel punto</string>
     <string name="got_it">Ho capito</string>
     <string name="course_hint">Tocca una fermata del percorso per vedere i prossimi bus</string>
@@ -204,8 +201,6 @@
     <string name="update_allow_install">Consenti l\'installazione per completare l\'aggiornamento</string>
     <string name="route_back">Torna alla mappa</string>
     <string name="route_change_destination">A: %1$s. Tocca per cambiare.</string>
-    <string name="ride_anyway">Prendi comunque i mezzi · %1$d min</string>
-    <string name="walk_instead">Vai a piedi · %1$d min</string>
     <string name="bus_position_estimated">Posizione stimata</string>
     <plurals name="estimated_bus_count">
         <item quantity="one">%1$d stimato</item>
@@ -280,7 +275,7 @@
     <string name="setting_off">No</string>
     <string name="position_just_now">Posizione aggiornata ora</string>
     <string name="notification_settings">Impostazioni</string>
-    <string name="nearby_stops">Fermate vicine</string>
+    <string name="incoming_buses">Bus in arrivo</string>
     <string name="only_line">Solo linea %1$s</string>
     <string name="show_all_lines">Mostra tutte le linee</string>
     <string name="all_lines_shown">Di nuovo visibili tutte le linee</string>
@@ -317,8 +312,10 @@
         <item quantity="many">Linee %1$s</item>
         <item quantity="other">Linee %1$s</item>
     </plurals>
-    <string name="stops_mid_map">Fermate attorno al centro della mappa</string>
-    <string name="nearby_stop_row">%1$s · %2$s</string>
+    <string name="incoming_mid_map">Bus in arrivo attorno al centro della mappa</string>
+    <string name="incoming_bus_stop">%1$s · %2$d min a piedi</string>
+    <string name="incoming_bus_next">poi ~%1$d min</string>
+    <string name="incoming_none">Nessun bus raggiungibile a piedi in tempo</string>
     <plurals name="delayed_bus_count">
         <item quantity="one">● In ritardo · %1$d bus</item>
         <item quantity="many">● In ritardo · %1$d bus</item>
@@ -354,4 +351,31 @@
     <string name="missed_scheduled">È partito da %1$s alle %2$s. Tocca per ricalcolare.</string>
     <string name="reminder_interrupted">Avviso per %1$s interrotto</string>
     <string name="reminder_interrupted_detail">Android non gli ha permesso di continuare. Tocca per aprire il percorso e riattivarlo.</string>
+    <string name="trip_back">Torna all\'elenco</string>
+    <string name="tab_trips">Percorsi</string>
+    <string name="tab_radar">Radar</string>
+    <string name="trip_minutes">%1$d min</string>
+    <string name="trip_on_foot">A piedi</string>
+    <string name="trip_walk_minutes">%1$d min a piedi</string>
+    <string name="trip_leave_now">Parti ora</string>
+    <string name="trip_leave_in">Parti tra %1$d min</string>
+    <string name="trip_times">%1$s · %2$s · %3$s</string>
+    <string name="trip_live">in tempo reale</string>
+    <string name="trip_partly_live">in parte in tempo reale</string>
+    <string name="trip_timetable">da orario</string>
+    <string name="radar_sooner">%1$d min prima che a piedi</string>
+    <string name="radar_all_the_way">%1$d min prima che a piedi, fino a destinazione</string>
+    <string name="radar_after_walk">(%1$d min)</string>
+    <string name="radar_after_walk_spoken">poi %1$d min a piedi</string>
+    <string name="radar_mode">Modalità radar</string>
+    <string name="switch_on">attiva</string>
+    <string name="switch_off">disattivata</string>
+    <string name="ride_line">%1$s · %2$s</string>
+    <string name="trip_gone">Questo percorso non è più tra quelli in tempo reale. Torna indietro per gli altri.</string>
+    <string name="radar_arrive">arrivi ~%1$s</string>
+    <string name="radar_first">Arriva prima</string>
+    <string name="radar_note">“Prima” è rispetto a fare tutta la strada a piedi. I percorsi con cambio sono in Percorsi.</string>
+    <string name="radar_none">Nessun mezzo in arrivo, da solo, è più veloce che andare a piedi. In Percorsi trovi quelli con un cambio.</string>
+    <string name="radar_no_buses">Nessun mezzo in tempo reale al momento</string>
+    <string name="radar_only_now">Il radar segue i mezzi in tempo reale: vale solo per partire ora.</string>
 </resources>

@@ -336,7 +336,7 @@ class BusMapVisibilityTest {
         binding.map.onDetach()
     }
 
-    @Test fun fasterTransitStillOffersWalkingAndResetsChoicesForAnError() {
+    @Test fun anErrorTakesTheJourneysControlsAway() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         activity.setTheme(R.style.Theme_MatoLiveBus)
         val binding = ActivityMainBinding.inflate(LayoutInflater.from(activity))
@@ -350,8 +350,6 @@ class BusMapVisibilityTest {
             20f, 10f, 1, 20f, exit.latitude, exit.longitude, estimatedTotalSeconds = 300f)
         activity.displayJourney("Destination", exit.latitude to exit.longitude, journey, null, false)
         assertTrue(binding.journeyTitle.text.startsWith("Transit"))
-        // The ride is quicker than walking there, so walking is not offered.
-        assertEquals(android.view.View.GONE, binding.modeSwitchButton.visibility)
         activity.openWalkingDirections(org.osmdroid.util.GeoPoint(board.latitude, board.longitude), null)
         val mapsIntent = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
         assertEquals("com.google.android.apps.maps", mapsIntent.`package`)
@@ -359,7 +357,6 @@ class BusMapVisibilityTest {
             mapsIntent.data.toString())
         assertEquals(android.view.View.VISIBLE, binding.alertRow.visibility)
         activity.showJourneyMessage(activity.getString(R.string.journey_failed))
-        assertEquals(android.view.View.GONE, binding.modeSwitchButton.visibility)
         assertEquals(android.view.View.GONE, binding.alertRow.visibility)
         assertEquals(activity.getString(R.string.your_journey), binding.journeyTitle.text.toString())
         binding.map.onDetach()
@@ -379,7 +376,6 @@ class BusMapVisibilityTest {
 
         activity.showWalkingOnly("Destination", 45.09 to 7.6869)
         assertTrue(binding.journeyTitle.text.startsWith("Walk"))
-        assertEquals(android.view.View.GONE, binding.modeSwitchButton.visibility)
         assertEquals(android.view.View.GONE, binding.alertRow.visibility)
         // The one walk carries its own directions button.
         assertEquals(android.view.View.VISIBLE,

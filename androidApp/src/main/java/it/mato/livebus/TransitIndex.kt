@@ -1,5 +1,6 @@
 package it.mato.livebus
 
+import android.location.Location
 import android.content.Context
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -57,6 +58,7 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
     }
     /** What buses have been seen doing; the planner's speed for a line comes from here. */
     var speeds = SpeedEstimator()
+    var waits = TerminusWaits()
 
     // The dates (yyyyMMdd) each service runs on, holidays included; empty for an index without them.
     internal var serviceDates: Map<String, Set<String>> = emptyMap()
@@ -80,7 +82,9 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
 
     private data class LastTrip(val tripId: String, val routeId: String, val timestampSeconds: Long)
     private data class FinishedDuty(val routeId: String, val timestampSeconds: Long)
-    private data class LayoverRecord(val stopId: String, val sinceSeconds: Long, val lastTimestampSeconds: Long)
+    private data class LayoverRecord(val stopId: String, val sinceSeconds: Long, val lastTimestampSeconds: Long,
+        // The run it waits for and where it stands; whether it was seen getting there.
+        val departingPatternId: String, val latitude: Double, val longitude: Double, val arrivalSeen: Boolean)
 
     private val dutyEndTrips by lazy { patterns.flatMapTo(HashSet()) { it.lastTripIds } }
     // The last scheduled trip each bus was seen on, and the buses that finished their duty on it.
@@ -327,6 +331,8 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
 
     // Where and since when (by the feed's clock) each bus has stood at a terminus; dropped when it leaves.
     private val layoverSince = HashMap<String, LayoverRecord>()
+    // When each bus was last seen away from a stand; guarded by layoverSince.
+    private val lastMoving = HashMap<String, Long>()
 
     /** Whether [vehicle] stands at a terminus between two runs, and when it should set off again. */
     fun layoverOf(vehicle: LiveVehicle, nowSeconds: Long = System.currentTimeMillis() / 1000): Layover? {
@@ -336,48 +342,81 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
 
     /**
      * A bus at the last stop of a run the timetable says continues, or at the first stop of its
-     * next run before setting off, is waiting to start again. It should go once the usual wait
-     * there has passed since it was first seen standing; a bus already there when the app
-     * started is timed from then, so its wait is if anything overstated.
+     * next run before setting off, is waiting to start again. It should go once the wait usually
+     * seen there has passed since it was first seen standing; a bus already there when the app
+     * started is timed from then, so its wait is if anything overstated. One seen both arriving
+     * and leaving adds how long it really stood to what is known of the terminus.
      */
     private fun layover(vehicle: LiveVehicle, pattern: TransitPattern, progress: Int?, nowSeconds: Long): Layover? {
         val last = pattern.stops.last()
         val first = pattern.stops.first()
-        val (terminus, wait) = when {
-            progress != null && progress >= pattern.stops.lastIndex - 1 && isAt(vehicle, last) -> {
-                val next = pattern.next?.takeIf { vehicle.tripId in it.tripIds } ?: return forgetLayover(vehicle)
-                last to next.waitSeconds
+        var terminus: TransitStop? = null
+        var departing = ""
+        var scheduled = 0
+        if (progress != null && progress >= pattern.stops.lastIndex - 1 && isAt(vehicle, last)) {
+            pattern.next?.takeIf { vehicle.tripId in it.tripIds }?.let {
+                terminus = last
+                departing = it.patternId
+                scheduled = it.waitSeconds
             }
-            (progress ?: -1) <= 0 && isAt(vehicle, first) ->
-                first to (waitBeforeStart[pattern.id] ?: return forgetLayover(vehicle))
-            else -> return forgetLayover(vehicle)
+        } else if ((progress ?: -1) <= 0 && isAt(vehicle, first)) {
+            waitBeforeStart[pattern.id]?.let {
+                terminus = first
+                departing = pattern.id
+                scheduled = it
+            }
         }
+        val stop = terminus ?: return forgetLayover(vehicle)
         val since = synchronized(layoverSince) {
             val existing = layoverSince[vehicle.id]
+            // The feed can name the next run while the bus has not moved: that is still the same stand.
+            val standing = existing != null &&
+                (existing.stopId == stop.id || metresFrom(existing, vehicle) <= AT_TERMINUS_METRES)
             when {
                 existing != null && vehicle.timestampSeconds < existing.lastTimestampSeconds ->
-                    if (existing.stopId == terminus.id) existing.sinceSeconds else vehicle.timestampSeconds
-                existing != null && existing.stopId == terminus.id -> {
-                    layoverSince[vehicle.id] = existing.copy(lastTimestampSeconds = vehicle.timestampSeconds)
+                    if (standing) existing.sinceSeconds else vehicle.timestampSeconds
+                standing -> {
+                    layoverSince[vehicle.id] = existing!!.copy(stopId = stop.id,
+                        lastTimestampSeconds = vehicle.timestampSeconds)
                     existing.sinceSeconds
                 }
                 else -> vehicle.timestampSeconds.also {
-                    layoverSince[vehicle.id] = LayoverRecord(terminus.id, it, it)
+                    val moving = lastMoving.remove(vehicle.id)
+                    layoverSince[vehicle.id] = LayoverRecord(stop.id, it, it, departing, vehicle.latitude,
+                        vehicle.longitude, arrivalSeen = moving != null && it - moving in 0..MAX_FIX_GAP_SECONDS)
                 }
             }
         }
+        val wait = waits.wait(departing, vehicle.id, scheduled, nowSeconds)
         val left = maxOf(wait, MIN_TURNAROUND_SECONDS) - (nowSeconds - since)
-        return Layover(terminus, left.coerceAtLeast(0).toFloat())
+        return Layover(stop, left.coerceAtLeast(0).toFloat())
     }
 
     private fun forgetLayover(vehicle: LiveVehicle): Layover? {
         synchronized(layoverSince) {
             val existing = layoverSince[vehicle.id]
-            if (existing != null && vehicle.timestampSeconds >= existing.lastTimestampSeconds) {
+            if (existing == null) {
+                lastMoving[vehicle.id] = vehicle.timestampSeconds
+            } else if (vehicle.timestampSeconds >= existing.lastTimestampSeconds &&
+                // Nearer than this it may only be its position wandering in the bay.
+                metresFrom(existing, vehicle) > LEFT_TERMINUS_METRES) {
                 layoverSince.remove(vehicle.id)
+                lastMoving[vehicle.id] = vehicle.timestampSeconds
+                val gap = vehicle.timestampSeconds - existing.lastTimestampSeconds
+                if (existing.arrivalSeen && gap <= MAX_FIX_GAP_SECONDS) {
+                    // It left some time between the two fixes.
+                    waits.observe(existing.departingPatternId, vehicle.id,
+                        existing.lastTimestampSeconds + gap / 2 - existing.sinceSeconds, vehicle.timestampSeconds)
+                }
             }
         }
         return null
+    }
+
+    private fun metresFrom(record: LayoverRecord, vehicle: LiveVehicle): Float {
+        val result = FloatArray(1)
+        Location.distanceBetween(record.latitude, record.longitude, vehicle.latitude, vehicle.longitude, result)
+        return result[0]
     }
 
     private fun isAt(vehicle: LiveVehicle, stop: TransitStop) =
@@ -401,7 +440,8 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
         val waited = synchronized(layoverSince) {
             layoverSince[current.vehicle.id]?.takeIf { it.stopId == terminusId }?.let { nowSeconds - it.sinceSeconds }
         } ?: 0L
-        val wait = (maxOf(successor.waitSeconds, MIN_TURNAROUND_SECONDS) - waited).coerceAtLeast(0)
+        val usual = waits.wait(next.id, current.vehicle.id, successor.waitSeconds, nowSeconds)
+        val wait = (maxOf(usual, MIN_TURNAROUND_SECONDS) - waited).coerceAtLeast(0)
         val departs = toTerminus + wait + TURNAROUND_BUFFER_SECONDS
         val speed = speedOf(next, nowSeconds)
         val arrivals = FloatArray(next.stops.size) { index ->
@@ -546,10 +586,12 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
             patterns: List<TransitPattern>,
             trams: Set<String>,
             speeds: SpeedEstimator,
+            waits: TerminusWaits,
             serviceDates: Map<String, Set<String>>
         ): TransitIndex = TransitIndex(patterns).also {
             it.tramRoutes = trams
             it.speeds = speeds
+            it.waits = waits
             it.serviceDates = serviceDates
         }
 
@@ -585,6 +627,9 @@ class TransitIndex private constructor(val patterns: List<TransitPattern>) {
         private const val TURNAROUND_BUFFER_SECONDS = 90f
         // Termini are bus bays and squares: a bus waiting there can stand well away from the pole.
         private const val AT_TERMINUS_METRES = 60f
+        private const val LEFT_TERMINUS_METRES = 100f
+        // Fixes further apart than this leave too much unsaid about when a bus came or went.
+        private const val MAX_FIX_GAP_SECONDS = 120L
         // A bus within this of where its duty's last trip ends has finished; further, a missing trip is a glitch.
         private const val DUTY_END_RADIUS_METRES = 1_500.0
         // Forget a finished duty after an hour so a vehicle returning to service without a trip ID is shown again.

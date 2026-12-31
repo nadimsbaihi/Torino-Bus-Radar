@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,7 +37,7 @@ class OfflinePlaceOverlayTest {
         }
     }
 
-    private fun draw(points: List<LabelledGeoPoint>, zoom: Double = 18.0, density: Float = 1f, night: Boolean = false): Drawing {
+    private fun draw(points: List<LabelledGeoPoint>, zoom: Double = 19.0, density: Float = 1f, night: Boolean = false): Drawing {
         val size = (512 * density).toInt()
         val map = MapView(RuntimeEnvironment.getApplication())
         try {
@@ -54,27 +55,27 @@ class OfflinePlaceOverlayTest {
     private fun at(name: String, east: Double = 0.0) = LabelledGeoPoint(centre.latitude, centre.longitude + east, name)
 
     @Test fun nothingIsDrawnUntilTheMapIsClose() {
-        val far = draw(listOf(at("Museo")), zoom = 16.9)
+        val far = draw(listOf(at("Museo")), zoom = 18.9)
         assertEquals(0, far.circles)
         assertEquals(emptyList<String>(), far.texts)
-        assertEquals(listOf("Museo"), draw(listOf(at("Museo")), zoom = 17.0).texts)
+        assertEquals(listOf("Museo"), draw(listOf(at("Museo")), zoom = 19.0).texts)
     }
 
     @Test fun whereLabelsOverlapThePlaceBeatsTheAmenity() {
-        // About 37 pixels apart: each has its dot, but there is room for one name.
-        val drawing = draw(listOf(at("Museo Egizio"), at("Parcheggio biciclette", 0.0002)))
-        assertEquals(2, drawing.circles)
+        // About 37 pixels apart: there is room for one name, and a dot without one would say nothing.
+        val drawing = draw(listOf(at("Museo Egizio"), at("Parcheggio biciclette", 0.0001)))
+        assertEquals(1, drawing.circles)
         assertEquals(listOf("Museo Egizio"), drawing.texts)
         // Also when the amenity is in a cell of the grid that is looked at first.
         assertEquals(listOf("Museo Egizio"),
-            draw(listOf(at("Museo Egizio"), at("Parcheggio biciclette", -0.0002))).texts)
+            draw(listOf(at("Museo Egizio"), at("Parcheggio biciclette", -0.0001))).texts)
     }
 
     @Test fun everyPointInViewIsDrawnWhateverItsCell() {
         // A cross of dots over the whole screen, over many cells of the grid, and one just outside.
-        val inside = (-6..6).flatMap { listOf(at("", it * 0.0002), LabelledGeoPoint(centre.latitude + it * 0.0001, centre.longitude, "")) }
-        val outside = at("", 0.01)
-        assertEquals(inside.distinctBy { it.latitude to it.longitude }.size, draw(inside + outside, zoom = 18.0).circles)
+        val inside = (-6..6).flatMap { listOf(at("a", it * 0.0001), LabelledGeoPoint(centre.latitude + it * 0.00007, centre.longitude, "a")) }
+        val outside = at("a", 0.01)
+        assertEquals(inside.distinctBy { it.latitude to it.longitude }.size, draw(inside + outside).circles)
     }
 
     @Test fun placesAreLoadedAheadOfFeaturesAndAmenities() {
@@ -86,6 +87,15 @@ class OfflinePlaceOverlayTest {
         assertTrue("$lastPlace, $feature, $amenity", lastPlace in 0 until feature && feature < amenity)
     }
 
+    @Test fun stopNamesAreNotPlaces() {
+        val city = (RuntimeEnvironment.getApplication() as MatoApplication).offlineCity
+        val names = city.mapPlaces.map { it.label }
+        assertFalse("Bertola" in names)
+        assertTrue("Museo Egizio" in names)
+        // They are still found by searching.
+        assertTrue(city.search("Fermata Bertola").any { it.kind == StopDirectory.BUS_STOP })
+    }
+
     @Test fun aLongNameIsCutShort() {
         val name = "Istituto Comprensivo Statale Leonardo da Vinci"
         val drawn = draw(listOf(at(name))).texts.single()
@@ -95,7 +105,7 @@ class OfflinePlaceOverlayTest {
 
     @Test fun aDenseScreenAtNightIsDrawnTheSameWay() {
         // Three times the density spreads the same points over the same share of the screen.
-        val points = listOf(at("Museo Egizio"), at("Parcheggio biciclette", 0.0006))
+        val points = listOf(at("Museo Egizio"), at("Parcheggio biciclette", 0.0003))
         val drawing = draw(points, density = 3f, night = true)
         assertEquals(listOf("Museo Egizio"), drawing.texts)
         val middle = drawing.bitmap.width / 2
@@ -111,14 +121,14 @@ class OfflinePlaceOverlayTest {
         val map = MapView(RuntimeEnvironment.getApplication())
         try {
             map.layout(0, 0, size, size)
-            map.controller.setZoom(18.0)
+            map.controller.setZoom(19.0)
             map.controller.setCenter(centre)
             // Stacked just far enough apart horizontally that they share x-range; vertical clearance decides.
             val overlay = OfflinePlaceOverlay(
                 listOf(
                     LabelledGeoPoint(centre.latitude, centre.longitude, "È Università"),
                     // Different 22dp dot cells (east offset ~26px), but only ~16px apart vertically so labels collide.
-                    LabelledGeoPoint(centre.latitude - 0.00006, centre.longitude + 0.00014, "À Ospedalè")
+                    LabelledGeoPoint(centre.latitude - 0.00003, centre.longitude + 0.00007, "À Ospedalè")
                 ),
                 night = false,
                 density = 1f
@@ -129,7 +139,7 @@ class OfflinePlaceOverlayTest {
             overlay.draw(second, map, false)
             assertEquals(first.texts, second.texts)
             assertEquals(first.circles, second.circles)
-            assertEquals(2, first.circles)
+            assertEquals(1, first.circles)
             assertEquals(listOf("È Università"), first.texts)
         } finally {
             map.onDetach()

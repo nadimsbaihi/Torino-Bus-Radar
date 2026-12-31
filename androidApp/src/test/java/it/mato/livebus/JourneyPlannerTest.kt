@@ -91,6 +91,16 @@ class JourneyPlannerTest {
         assertEquals(55 * 60f, journey.estimatedTotalSeconds, 1f)
     }
 
+    @Test fun aBusThatStopsShortIsOfferedUnlessTheRiderWantsLessWalking() = runBlocking {
+        // The last stop is some 1.3 km from the destination, past the kilometre allowed on the way to a bus.
+        val route = pattern(listOf(stop("start", 45.10, 7.0), stop("board", 45.09, 7.0), stop("end", 45.06, 7.0)))
+        suspend fun options(preference: WalkingPreference) = planner(route).plan(JourneyQuery(45.09, 7.0, 45.048, 7.0,
+            listOf(vehicle(route)), { lat, lon -> distance(45.09, 7.0, lat, lon) },
+            { lat, lon -> distance(45.048, 7.0, lat, lon) }, ::distance, walkingPreference = preference))
+        assertEquals("end", options(WalkingPreference.BALANCED).first().bus!!.destination.id)
+        assertTrue(options(WalkingPreference.LESS).isEmpty())
+    }
+
     @Test fun liveBusCanConnectToScheduledTrain() = runBlocking {
         val station = portaNuova
         val destination = lingotto

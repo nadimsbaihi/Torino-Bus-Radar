@@ -11,9 +11,14 @@ looks (each setting shows its current value), then help and the app itself.
             android:icon="@drawable/ic_bookmark"
             android:title="@string/saved_places_title" />
         <item
-            android:id="@+id/menuNearbyStops"
-            android:icon="@drawable/ic_place"
-            android:title="@string/nearby_stops" />
+            android:id="@+id/menuIncomingBuses"
+            android:icon="@drawable/ic_schedule"
+            android:title="@string/incoming_buses" />
+        <item
+            android:id="@+id/menuRadar"
+            android:icon="@drawable/ic_radar"
+            android:title="@string/radar_mode"
+            app:actionLayout="@layout/menu_switch" />
     </group>
     <item android:title="@string/menu_section_map">
         <menu>

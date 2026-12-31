@@ -303,7 +303,7 @@ class WalkGraph private constructor(
     companion object {
         private const val CELL_DEGREES = 0.001
         private const val MAX_SNAP_METRES = 100f
-        private const val MAX_ROUTE_METRES = 12_000f
+        const val MAX_ROUTE_METRES = 12_000f
         internal const val MAX_TRANSFER_METRES = 500f
         // Points this close are crossed directly (a forecourt, a stop's two sides), not via a street.
         private const val DIRECT_WALK_METRES = 30f

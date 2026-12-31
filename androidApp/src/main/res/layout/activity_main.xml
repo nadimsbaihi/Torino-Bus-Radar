@@ -336,6 +336,48 @@
                     android:paddingStart="16dp"
                     android:paddingEnd="4dp">
 
+                    <com.google.android.material.tabs.TabLayout
+                        android:id="@+id/panelTabs"
+                        android:layout_width="0dp"
+                        android:layout_height="48dp"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:visibility="gone"
+                        app:tabGravity="fill"
+                        app:tabIndicatorColor="@color/deep_green"
+                        app:tabMode="fixed"
+                        app:tabSelectedTextColor="@color/deep_green"
+                        app:tabTextColor="@color/muted">
+
+                        <com.google.android.material.tabs.TabItem
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tab_trips" />
+
+                        <com.google.android.material.tabs.TabItem
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tab_radar" />
+                    </com.google.android.material.tabs.TabLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/tripBackButton"
+                        style="@style/Widget.Material3.Button.IconButton"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="-12dp"
+                        android:contentDescription="@string/trip_back"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:tooltipText="@string/trip_back"
+                        android:visibility="gone"
+                        app:icon="@drawable/ic_arrow_back"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconTint="@color/ink" />
+
                     <LinearLayout
                         android:id="@+id/journeyHeadline"
                         android:layout_width="0dp"
@@ -415,7 +457,7 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-                <!-- Where it starts and the planner's other ways to go: in sight without pulling the sheet up. -->
+                <!-- Where it starts and when: in sight without pulling the sheet up. -->
                 <HorizontalScrollView
                     android:id="@+id/journeyChoices"
                     android:layout_width="match_parent"
@@ -464,17 +506,6 @@
                             android:text="@string/when_now"
                             app:chipIcon="@drawable/ic_schedule"
                             app:chipIconTint="@color/deep_green" />
-
-                        <!-- Shown whenever the planner offers more than one way by transit. -->
-                        <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/journeyOptions"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:visibility="gone"
-                            app:selectionRequired="true"
-                            app:singleLine="true"
-                            app:singleSelection="true" />
                     </LinearLayout>
                 </HorizontalScrollView>
 
@@ -489,22 +520,100 @@
                         android:paddingHorizontal="16dp"
                         android:paddingBottom="12dp">
 
-                        <!-- The steps come straight under the summary, so the first one shows at the peek. -->
+                        <!-- The trips to pick from, one row each. -->
                         <LinearLayout
-                            android:id="@+id/journeySteps"
+                            android:id="@+id/tripList"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="vertical" />
+                            android:orientation="vertical"
+                            android:visibility="gone" />
 
                         <TextView
-                            android:id="@+id/sharedDirections"
+                            android:id="@+id/tripNote"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:accessibilityLiveRegion="polite"
-                            android:lineSpacingExtra="4dp"
-                            android:paddingVertical="6dp"
-                            android:textColor="@color/ink"
-                            android:textSize="15sp" />
+                            android:paddingVertical="8dp"
+                            android:textColor="@color/muted"
+                            android:textSize="14sp"
+                            android:visibility="gone" />
+
+                        <!-- The buses on their way that bring the rider closer. -->
+                        <LinearLayout
+                            android:id="@+id/radarPart"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:id="@+id/radarList"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical" />
+
+                            <TextView
+                                android:id="@+id/radarNote"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:paddingVertical="8dp"
+                                android:textColor="@color/muted"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                        <!-- One trip, step by step, or a message in its place. -->
+                        <LinearLayout
+                            android:id="@+id/stepsPart"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <!-- The steps come straight under the summary, so the first one shows at the peek. -->
+                            <LinearLayout
+                                android:id="@+id/journeySteps"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical" />
+
+                            <TextView
+                                android:id="@+id/sharedDirections"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:accessibilityLiveRegion="polite"
+                                android:lineSpacingExtra="4dp"
+                                android:paddingVertical="6dp"
+                                android:textColor="@color/ink"
+                                android:textSize="15sp" />
+
+                            <!-- A reminder to set off, offered only when there is time to wait for it. -->
+                            <LinearLayout
+                                android:id="@+id/alertRow"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal"
+                                android:visibility="gone">
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/alertButton"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:minHeight="48dp"
+                                    android:text="@string/remind_me"
+                                    app:icon="@drawable/ic_bus_notification"
+                                    app:iconGravity="textStart" />
+
+                                <!-- How early to be at the stop; a standing choice, so it stays small. -->
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/spareButton"
+                                    style="@style/Widget.Material3.Button.TextButton"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="48dp"
+                                    android:layout_marginStart="8dp" />
+                            </LinearLayout>
+                        </LinearLayout>
 
                         <!-- The way out of a message: turn on location, choose a start, retry. -->
                         <com.google.android.material.button.MaterialButton
@@ -522,45 +631,6 @@
                             android:layout_height="48dp"
                             android:visibility="gone"
                             android:text="@string/choose_start" />
-
-                        <!-- Only when walking beats the ride: the walk is shown, and the ride a tap away (or back). -->
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/modeSwitchButton"
-                            style="@style/Widget.Material3.Button.TonalButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="48dp"
-                            android:layout_marginTop="8dp"
-                            android:visibility="gone" />
-
-                        <!-- A reminder to set off, offered only when there is time to wait for it. -->
-                        <LinearLayout
-                            android:id="@+id/alertRow"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:visibility="gone">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/alertButton"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:minHeight="48dp"
-                                android:text="@string/remind_me"
-                                app:icon="@drawable/ic_bus_notification"
-                                app:iconGravity="textStart" />
-
-                            <!-- How early to be at the stop; a standing choice, so it stays small. -->
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/spareButton"
-                                style="@style/Widget.Material3.Button.TextButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="48dp"
-                                android:layout_marginStart="8dp" />
-                        </LinearLayout>
-
 
                         <!-- Which kinds of journey to look for: a setting, so it comes last. -->
                         <com.google.android.material.switchmaterial.SwitchMaterial
@@ -628,7 +698,7 @@
                 <TextView
                     style="@style/MatoLiveBus.Hint"
                     android:drawableStart="@drawable/ic_schedule"
-                    android:text="@string/hint_tap_stop" />
+                    android:text="@string/hint_incoming" />
 
                 <TextView
                     style="@style/MatoLiveBus.Hint"

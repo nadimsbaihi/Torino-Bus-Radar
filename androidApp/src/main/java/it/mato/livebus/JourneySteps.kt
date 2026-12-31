@@ -50,7 +50,7 @@ internal fun formatClock(seconds: Int, dayOffset: Int = 0): String = "%02d:%02d"
 /** Turns a planned journey into the short steps shown in the journey sheet. */
 object JourneySteps {
     // A shorter walk is just standing at the stop; a step for it would be noise.
-    private const val MIN_WALK_METRES = 20f
+    internal const val MIN_WALK_METRES = 20f
     private const val STALE_POSITION_SECONDS = 120
     // The planner's walking pace.
     private const val WALKING_SPEED = 1.2f
@@ -148,11 +148,14 @@ object JourneySteps {
     })
 
     internal fun leaveBy(context: Context, bus: JourneyChoice): String {
-        val walkSeconds = if (bus.walkingMetres < MIN_WALK_METRES) 0f else bus.walkingMetres / WALKING_SPEED
-        val minutes = ((bus.boardingEtaSeconds - walkSeconds) / 60f).toInt()
+        val minutes = (leaveInSeconds(bus) / 60f).toInt()
         return if (minutes < 1) context.getString(R.string.leave_now)
         else context.getString(R.string.leave_in, minutes)
     }
+
+    /** Seconds until the rider has to set off for a live bus. */
+    internal fun leaveInSeconds(bus: JourneyChoice): Float =
+        bus.boardingEtaSeconds - if (bus.walkingMetres < MIN_WALK_METRES) 0f else bus.walkingMetres / WALKING_SPEED
 
     /** The ride, and the change if there is one. [byClock], arrivals are times of day. */
     private fun busLeg(

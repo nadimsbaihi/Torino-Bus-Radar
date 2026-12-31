@@ -186,6 +186,21 @@ class RoundPlannerTest {
         assertEquals(1, choices.first { it.reason == OptionReason.FEWEST_CHANGES }.journey.vehicles)
     }
 
+    @Test fun theNextBusAndOtherLinesAreOfferedAsWell() {
+        val runs = listOf(400f, 900f, 1_400f).map { trip(intArrayOf(0, 1), floats(it, it + 300f), route = "4") }
+        val other = trip(intArrayOf(0, 1), floats(600f, 1_100f), route = "9")
+        val choices = plan(request(2, runs + other, destination = mapOf(1 to 0f)))
+        assertEquals(OptionReason.BEST, choices.first().reason)
+        // Two of a line are enough, and the best keeps its place.
+        assertEquals(listOf(700f, 1_100f, 1_200f), choices.map { it.journey.totalSeconds })
+        assertTrue(choices.drop(1).all { it.reason == OptionReason.ALTERNATIVE })
+    }
+
+    @Test fun aBusFarBehindTheBestIsNoAlternative() {
+        val runs = listOf(400f, 4_000f).map { trip(intArrayOf(0, 1), floats(it, it + 300f), route = "4") }
+        assertEquals(1, plan(request(2, runs, destination = mapOf(1 to 0f))).size)
+    }
+
     @Test fun aTightConnectionLosesToASafeOne() {
         // Both buses arrive at the same time overall, but one connection has seconds to spare.
         val first = trip(intArrayOf(0, 1), floats(100f, 200f), route = "a", sigma = 30f)

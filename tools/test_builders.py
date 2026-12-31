@@ -19,6 +19,7 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import build_offline_city as city  # noqa: E402
 import build_data_release as release  # noqa: E402
+import collect_terminus_waits as waits  # noqa: E402
 import build_train_index as train  # noqa: E402
 import build_transit_index as transit  # noqa: E402
 import use_published_data as published_data  # noqa: E402
@@ -123,6 +124,29 @@ def decode_polyline(encoded):
                 lon += delta
         points.append((lat / 1e5, lon / 1e5))
     return points
+
+
+class TerminusWaitTest(unittest.TestCase):
+    INDEX = {"patterns": [
+        {"id": "out", "tripIds": ["1"], "stops": [{"lat": 45.0, "lon": 7.0}, {"lat": 45.02, "lon": 7.0}],
+         "next": {"id": "back", "wait": 300, "trips": ["1"]}},
+        {"id": "back", "tripIds": ["2"], "stops": [{"lat": 45.02, "lon": 7.0}, {"lat": 45.0, "lon": 7.0}]}]}
+
+    def test_a_wait_counts_once_the_bus_is_seen_arriving_and_leaving(self):
+        watcher = waits.Watcher(waits.Terminus(self.INDEX))
+        fixes = [(0, "1", 45.015), (60, "1", 45.0199), (400, "2", 45.0199), (720, "2", 45.0199)]
+        self.assertTrue(all(watcher.see("7", [trip], (lat, 7.0), at) is None for at, trip, lat in fixes))
+        self.assertEqual(("back", "7", 690, 780), watcher.see("7", ["2"], (45.017, 7.0), 780))
+
+    def test_a_bus_already_standing_teaches_nothing_and_exports_are_read_back(self):
+        watcher = waits.Watcher(waits.Terminus(self.INDEX))
+        watcher.see("7", ["1"], (45.0199, 7.0), 0)
+        self.assertIsNone(watcher.see("7", ["2"], (45.017, 7.0), 60))
+        with tempfile.TemporaryDirectory() as folder:
+            history, target = Path(folder, "history"), Path(folder, "waits.txt")
+            history.write_text("back\t7\t600\t1000000\nback\t7\t60\t1\n")
+            self.assertEqual(1, waits.export(history, target, 1210000))
+            self.assertEqual("terminus-waits-1\nback\t7\t600\t1000000\n", target.read_text())
 
 
 class TransitShapeTest(unittest.TestCase):

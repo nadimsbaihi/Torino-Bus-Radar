@@ -82,10 +82,11 @@ internal fun MainActivity.setupJourneySheet() {
  */
 internal fun MainActivity.refreshJourney() {
     startRefreshing(forceRefresh = true)
-    if (!binding.destinationInput.text.isNullOrBlank()) findDestinationRoute()
+    if (!binding.destinationInput.text.isNullOrBlank()) findDestinationRoute(keepOpen = true)
 }
 
 internal fun MainActivity.closeJourney() {
+    rideShown = false
     planningJob?.cancel()
     walkMeasureJob?.cancel()
     swapJob?.cancel()
@@ -93,7 +94,9 @@ internal fun MainActivity.closeJourney() {
     customStart = null
     // While a journey was open the starting point stayed where it was measured from.
     originLocation?.let { currentLocation = GeoPoint(it.latitude, it.longitude) }
-    rideAnywayTo = null
+    openRide = null
+    radarJob?.cancel()
+    radarBuses = emptyList()
     // After a swap the box holds "My location", which is no destination to leave behind.
     // Nor is one just closed: left there, it would only keep the suggestions from coming up.
     binding.destinationInput.setText("", false)
@@ -211,13 +214,13 @@ internal fun MainActivity.freeMap(): Pair<Int, Int> = if (panelsBesideMap()) bin
     else binding.map.width to binding.map.height - binding.topControls.height - journeyInset()
 
 /**
- * What shows of the sheet before it is pulled up: the handle, the summary and the first step,
+ * What shows of the sheet before it is pulled up: the handle, and the summary and the first step or the
+ * first few of the trips to pick from,
  * measured where they are laid out, so whatever sits above the steps can never push them out.
  * A message shows its text instead; before layout, the dimension is the guess.
  */
 internal fun MainActivity.journeyPeek(): Int {
-    // Quicker on foot, the peek reaches down to the question of riding anyway, so it is asked at rest.
-    val first = binding.modeSwitchButton.takeIf { walkingMode && it.visibility == View.VISIBLE && it.height > 0 }
+    val first = lastRowAtRest()
         ?: binding.journeySteps.getChildAt(0)
         ?: binding.sharedDirections.takeIf { it.visibility == View.VISIBLE && it.height > 0 }
     if (first == null || first.height == 0 || binding.journeyCard.height == 0) {
@@ -264,7 +267,8 @@ internal fun MainActivity.updateRouteCard() {
         revealRouteCard(if (journeySheet.state == BottomSheetBehavior.STATE_EXPANDED) 1f else 0f)
     }
     val start = customStart?.name ?: myLocationLabel
-    binding.journeyChoices.visibility = if (journey) View.VISIBLE else View.GONE
+    // The steps of one trip leave these to the list it was picked from.
+    binding.journeyChoices.visibility = if (journey && !rideShown && (trips.isEmpty() || panelView == PanelView.TRIPS)) View.VISIBLE else View.GONE
     binding.startChip.text = getString(R.string.start_from, start)
     binding.startChip.contentDescription = getString(R.string.start_change, start)
     binding.startChip.setChipIconResource(
@@ -515,10 +519,11 @@ internal fun MainActivity.updateAlertButton() {
 /** A reminder whose journey is not on screen still shows that it runs, and can be stopped there. */
 internal fun MainActivity.updateReminderPill() {
     val alert = AlertPreferences.load(this)
-    val hidden = alert == null || (binding.journeyCard.visibility == View.VISIBLE && isAlertActive())
+    val hidden = alert == null || (binding.journeyCard.visibility == View.VISIBLE &&
+        (rideShown || panelView == PanelView.STEPS && isAlertActive()))
     binding.reminderPill.visibility = if (hidden) View.GONE else View.VISIBLE
     if (alert == null || hidden) return
-    binding.reminderPill.text = getString(R.string.reminder_running,
+    binding.reminderPill.text = if (rideAboard() != null) rideStatus(alert) else getString(R.string.reminder_running,
         getString(R.string.watching_scheduled, alert.route, alert.headsign))
     binding.reminderPill.closeIconContentDescription = getString(R.string.stop_reminder)
     binding.reminderPill.setOnClickListener { alert.destination?.let(::reopenJourney) }

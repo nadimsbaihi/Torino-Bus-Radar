@@ -19,17 +19,19 @@ data class MixedJourney(
 
 /**
  * How much the rider minds walking: a minute on foot counts as 1 + [extraWalkingWeight] minutes, and
- * nobody is sent further than [maxStopWalkMetres] to or from a bus stop, or [maxStationWalkMetres] to or
- * from a station (walking the whole way is offered separately).
+ * nobody is sent further than [maxStopWalkMetres] to a bus stop or [maxFinalWalkMetres] from one, or
+ * [maxStationWalkMetres] to or from a station (walking the whole way is offered separately). There is no bus
+ * to miss on the last walk, so it may be longer: a bus that stops short can still be the soonest way there.
  */
 enum class WalkingPreference(
     val extraWalkingWeight: Float,
     val maxStopWalkMetres: Float,
+    val maxFinalWalkMetres: Float,
     val maxStationWalkMetres: Float
 ) {
-    LESS(3f, 600f, 1_000f),
-    BALANCED(1.5f, 1_000f, 1_500f),
-    MORE(0f, 3_000f, 5_000f);
+    LESS(3f, 600f, 600f, 1_000f),
+    BALANCED(1.5f, 1_000f, 1_600f, 1_500f),
+    MORE(0f, 3_000f, 3_000f, 5_000f);
 
     fun score(totalSeconds: Float, walkingMetres: Float): Float =
         totalSeconds + walkingMetres / 1.2f * extraWalkingWeight
@@ -211,10 +213,11 @@ class JourneyPlanner(private val buses: TransitIndex, private val trains: TrainI
                 val toDestination = query.walkFromDestination?.invoke(lat, lon)
                     ?: straight(query.destinationLatitude, query.destinationLongitude, lat, lon)
                 // Nobody is asked to walk past the preset to or from a stop or station.
-                val limit = if (isStation[index]) query.walkingPreference.maxStationWalkMetres
-                    else query.walkingPreference.maxStopWalkMetres
+                val preference = query.walkingPreference
+                val limit = if (isStation[index]) preference.maxStationWalkMetres else preference.maxStopWalkMetres
+                val lastLimit = if (isStation[index]) preference.maxStationWalkMetres else preference.maxFinalWalkMetres
                 originWalk[index] = if (fromOrigin > limit) Float.POSITIVE_INFINITY else fromOrigin
-                destinationWalk[index] = if (toDestination > limit) Float.POSITIVE_INFINITY else toDestination
+                destinationWalk[index] = if (toDestination > lastLimit) Float.POSITIVE_INFINITY else toDestination
             }
             val initial = query.walkFromOrigin?.invoke(query.destinationLatitude, query.destinationLongitude)
                 ?: straight(query.latitude, query.longitude, query.destinationLatitude, query.destinationLongitude)

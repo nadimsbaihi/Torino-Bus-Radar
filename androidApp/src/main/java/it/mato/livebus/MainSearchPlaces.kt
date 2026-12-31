@@ -220,9 +220,8 @@ internal fun MainActivity.chooseDestination(place: OfflinePlace) {
         showOnlyLine(place.name, frame = true)
         return
     }
-    val stop = place.kind == StopDirectory.BUS_STOP ||
-        (place.kind == SavedPlace.KIND && savedPlaces.byName(place.name)?.stopId != null)
-    if (!stop) return planTo(place)
+    // A saved stop is a saved place like any other: choosing it goes there.
+    if (place.kind != StopDirectory.BUS_STOP) return planTo(place)
     lifecycleScope.launch {
         val opened = try {
             openAsStop(place)
@@ -300,7 +299,7 @@ internal fun MainActivity.showDestination(place: OfflinePlace) {
     addExactDestinationMarker(place.latitude, place.longitude)
     binding.map.controller.setZoom(16.0)
     // Before the map is laid out a move would wait, and then play over the journey's framing.
-    if (binding.map.isLayoutOccurred) binding.map.controller.animateTo(directDestination)
+    if (binding.map.isLayoutOccurred) directDestination?.let(::glideTo)
     else binding.map.controller.setCenter(directDestination)
     binding.map.invalidate()
     refreshSavedPlaceButton()
@@ -330,7 +329,7 @@ internal fun MainActivity.askAboutMapPoint(point: GeoPoint, name: String? = null
     if (spotTitle == null) nameAskedSpot(pin)
     binding.map.overlays.add(pin)
     pin.showInfoWindow()
-    binding.map.controller.animateTo(point)
+    glideTo(point)
     binding.map.invalidate()
 }
 

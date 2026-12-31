@@ -79,7 +79,7 @@ class Label internal constructor(
 )
 
 /** Why a journey is on offer next to the best one. */
-enum class OptionReason { BEST, FEWEST_CHANGES, FASTEST, LEAST_WALKING }
+enum class OptionReason { BEST, FEWEST_CHANGES, FASTEST, LEAST_WALKING, ALTERNATIVE }
 
 /** A finished journey: a label at the last stop, and the walk from there to the destination. */
 class PlannedJourney internal constructor(
@@ -221,7 +221,8 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
                                 from.trains + if (trip.isTrain) 1 else 0,
                                 if (trip.isTrain) ALIGHTING_SECONDS else TRANSFER_MARGIN_SECONDS,
                                 trip.routeKey, trip.isTrain, boarding.first)
-                            if (insert(arrivals, label)) finish(label, trip)
+                            // A later bus of a line gets nowhere sooner, but it is a choice for whoever is not ready.
+                            if (insert(arrivals, label) || round == 1) finish(label, trip)
                         }
                     }
                 }
@@ -329,7 +330,30 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
             it.walkingMetres <= best.walkingMetres - MIN_WALK_GAIN_METRES }
             .minWithOrNull(compareBy<PlannedJourney> { it.walkingMetres }.thenBy { it.score }),
             OptionReason.LEAST_WALKING)
+        // Then more to pick from: other lines, and the next bus of the same one.
+        for (journey in candidates.filter { it.totalSeconds <= best.totalSeconds + ALTERNATIVE_TIME_SECONDS }.sortedBy { it.score }) {
+            if (chosen.size >= MAX_CHOICES) break
+            check()
+            val others = chosen.values.map { it.journey }
+            if (others.count { it.lines() == journey.lines() } < MAX_OF_A_LINE && others.none { journey.addsNothingTo(it) }) {
+                offer(journey, OptionReason.ALTERNATIVE)
+            }
+        }
         return chosen.values.toList()
+    }
+
+    private fun PlannedJourney.lines() = legs().map { it.trip.routeKey }
+
+    private fun PlannedJourney.leaves() = legs().first().let { it.trip.depart[it.boardPos] - it.walkBeforeMetres / WALK_SPEED }
+
+    /** Whether it is [other] with a detour: a vehicle in common, and neither sooner, less walking nor a later start. */
+    private fun PlannedJourney.addsNothingTo(other: PlannedJourney): Boolean {
+        val runs = legs().map { it.trip }
+        val otherRuns = other.legs().map { it.trip }
+        if (runs == otherRuns) return true
+        return runs.any { it in otherRuns } && other.vehicles <= vehicles &&
+            other.totalSeconds <= totalSeconds + MIN_TIME_GAIN_SECONDS &&
+            other.walkingMetres <= walkingMetres + MIN_WALK_GAIN_METRES && leaves() <= other.leaves() + MIN_TIME_GAIN_SECONDS
     }
 
     companion object {
@@ -346,6 +370,9 @@ class RoundPlanner(private val request: PlanRequest, private val check: () -> Un
         private const val PURGE_AT = 2_000
         private const val EXTRA_TIME_SECONDS = 1_200f
         private const val EXTRA_WALK_TIME_SECONDS = 900f
+        private const val ALTERNATIVE_TIME_SECONDS = 1_800f
+        private const val MAX_CHOICES = 6
+        private const val MAX_OF_A_LINE = 2
         private const val MIN_TIME_GAIN_SECONDS = 60f
         private const val MIN_WALK_GAIN_METRES = 150f
     }

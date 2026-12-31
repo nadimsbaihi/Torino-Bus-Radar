@@ -23,7 +23,7 @@ and whether to walk less. A journey on screen comes back if Android closes the a
   looks right away. The app downloads the APK, checks it against the release's
   checksum, and hands it to Android, which asks before installing.
 - **Tips to start with.** The first time you open the app, a card at the bottom
-  shows what the map answers to: search, tap a bus, tap a stop, press and hold.
+  shows what the map answers to: search, tap a bus, press and hold, and where to find the incoming buses.
   Tap Got it to put it away; only then does the app ask for your location. The menu button at the left of the search bar opens
   a side menu that brings it back under How to use, beside your saved places and
   the data credits.
@@ -42,8 +42,11 @@ and whether to walk less. A journey on screen comes back if Android closes the a
 - **One line at a time.** Search for a line ("4" or "linea 4"), or tap one of its buses and
   then Only line 4, to see just its buses and route. A label under the search bar says
   the map is filtered; its ✕ shows everything again.
-- **What is coming to a stop.** Zoom in and tap any stop, search for one by name or
-  number, or open Stops nearby in the side menu, to see the next few buses heading there
+- **Incoming buses.** Incoming buses in the side menu lists the next bus of every line and
+  direction at stops within a ten-minute walk, soonest first, with the stop to catch it at and the one after it.
+  Only buses that arrive after your walk there, plus the minutes early you chose for reminders, are listed. Tap one to see it and its route on the map.
+- **What is coming to a stop.** Search for a stop by name or number, or tap one on the
+  route of a bus, to see the next few buses heading there
   with their line, direction and estimated minutes. Metro stations show the timetable's
   next trains. The list updates with each refresh while it is open. From there you can plan
   a journey to the stop or bookmark it.
@@ -58,7 +61,24 @@ and whether to walk less. A journey on screen comes back if Android closes the a
   all planned from their timetables, which know nothing of the traffic: check again when you set off.
 - **Changes.** A change to a second bus says when that bus is due and how long you
   wait for it, or "tight change" when it is under a minute or likely to be missed.
-- **Journey steps, out of the way of the map.** Your journey opens in a panel at
+- **Routes to pick from.** After a search the panel lists the ways to go, one row each: the walks and lines in
+  order, the minutes from setting off to getting there, when to leave, when you arrive, and whether that is live or
+  from the timetable. The best comes first and is drawn on the map; between two that arrive together, the one with fewer changes that leaves no earlier goes ahead, unless it means a lot more walking; the one that is clearly the fastest, or has clearly the least
+  walking, says so. Other lines and the next bus of the same one are listed too, and so is the walk: first when it
+  is the quickest, otherwise last. Tap a row for its steps, and go back to the list with the arrow or the back button.
+- **Radar.** The other tab follows only the buses on their way that you can still catch and that bring you
+  closer to where you are going; the rest leave the map. The soonest comes first, each with how many minutes sooner than walking it gets you there, what is left to
+  walk, where to catch it and when that gets you there. The one that gets there first is marked. Tap one, in the
+  list or on the map, for the way to it and where to get off. It looks at one bus at a time (trips with a change
+  are under Routes), leaves out those that save less than five minutes on foot or get you there no sooner than walking, and is for leaving now.
+  The app opens on the tab you used last, and Radar mode in the side menu switches between the two.
+  A trip you are reading stays open through new plans and when you turn the phone. Once the reminder has you on
+  board, the panel shows that ride instead of other ways there.
+  How long a bus waits at the end of its line starts from the timetable and moves toward what the app has seen
+  buses, and that bus, really do there. It only sees them while it is open or a reminder is running, so
+  `tools/collect_terminus_waits.py` can watch them all day on a computer. With `--publish` it uploads what it
+  saw to the `data` release every six hours, and the app downloads that.
+- **Journey steps, out of the way of the map.** A trip opens in a panel at
   the bottom that says how long it takes, when you arrive and when to leave, with
   the first step (walk, board, get off, walk) in view, so the map stays in view
   too. The times follow the buses while the panel is open, and the walk shrinks as you go.
@@ -67,10 +87,9 @@ and whether to walk less. A journey on screen comes back if Android closes the a
   and a line that says why: live positions are unavailable, or no live bus fits. It turns back to live buses by itself once
   positions return or a live bus of the line can be caught. If the timetable has nothing either, it shows the walk, with a button to retry. Pull the panel up for every step and the leave reminder, or swipe it down to
   close it. Pulled up, the search bar turns into From and To, as in map apps,
-  while the start and the other ways to go stay in one row on the panel. When walking there is quicker
-  than any ride, the journey walks, with a button to take transit anyway (and
-  one to walk again). The back button closes things one level at a time: a bubble on the map, the expanded
-  panel, a highlighted bus or line, then the journey, before it leaves the app.
+  while the start and the time stay in one row on the panel. The back button closes things one level at a time:
+  a bubble on the map, the expanded panel, a highlighted bus or line, the steps of one trip, then the journey,
+  before it leaves the app.
   The refresh button beside the close button fetches fresh bus positions and
   plans the journey again.
 - **Leave reminder.** Tap "Remind me when to leave" to be told when to set off
@@ -96,13 +115,12 @@ and whether to walk less. A journey on screen comes back if Android closes the a
   the leave reminder is off, since you are not at that start. Closing the
   journey goes back to your location.
 - **Other ways to go.** The app picks the journey that best weighs time against
-  walking. When another journey has fewer changes, arrives sooner, or walks less,
-  a button in the panel's row shows that one instead. Include or exclude regional trains, or
+  walking, and lists the others below it. Include or exclude regional trains, or
   switch on Less walking to weigh the walk more heavily.
   A ride that takes more than 1.5 times the walk and 15 minutes longer, such as
   tomorrow's first train, is not offered; when no ride is left, the app shows the walk.
 - **Offline search and maps.** Search bundled places, addresses, bus stops,
-  and regional stations without a connection or an API key. Zoom in on the
+  and regional stations without a connection or an API key. Zoom right in on the
   offline map to see place labels, including mapped fountains, toilets and bicycle parking;
   tap one to go there. Results say how far away they are, and stops show the number on their sign.
   Enter goes to the best match, or leaves the list open when there is no clear one.
@@ -119,7 +137,7 @@ and whether to walk less. A journey on screen comes back if Android closes the a
   preview. A colour too like the other row's is greyed out, so you never look like a bus;
   you can be the blue map apps use for "you are here". The bus to catch is always the app's green.
 - **Saved places.** Tap the bookmark beside the search box to give any
-  destination a name of your own, such as "Mum's" or "Work". Saved names come
+  destination a name of your own, such as "Mum's" or "Work". Choosing one goes there. Saved names come
   first in search, and an empty search box lists them, followed by the last few
   places you went to. Each suggestion has an icon for what it is: a saved place,
   a recent one, an address, a GTT stop or a train station. The side menu lists every
@@ -218,8 +236,9 @@ network behavior, and map interaction.
   connection survives. The panel can show a bus, two buses, or a bus and a train (or the
   metro) in either order; the search itself handles three vehicles, but the panel stops at two. Trains
   more than three hours away are ignored and tomorrow's are only offered by the
-  train-only search. Beside the best journey, chips offer the one with fewest changes, the
-  soonest, and the one with least walking, when they differ.
+  train-only search. Beside the best journey the list has the one with fewest changes, the
+  soonest and the one with least walking, when they differ, then up to six in all: other lines, or the next bus of
+  the same one, that arrive within half an hour of the best. The last walk may be longer (1.6 km) than the one to the first stop (1 km).
 - A journey for later uses the same search, given the bus and tram runs due in the next two hours instead
   of the live ones; each counts as up to a minute and a half off its timetable, however far ahead it is.
   To arrive by a time, the search is repeated from up to three hours before, closing in to five minutes on
@@ -260,7 +279,8 @@ bus positions are © 5T S.r.l., all rights reserved; the app fetches them live a
 The app reads your location from the phone's location service (Google Play services) to plan
 journeys, measure the distance to buses and, while a leave reminder is on, to work out your walk to
 the stop and to tell whether you got on the bus. The app itself never sends your location anywhere. Requests to GTT,
-and the update check to GitHub, carry no location or identifier. A shortened map link you share to
+and the checks to GitHub for updates, timetables and terminus
+waits, carry no location or identifier. A shortened map link you share to
 the app is looked up with its maker (Google or OpenStreetMap) only if you agree each time; the request
 holds the link and nothing else, and the page it leads to is not opened. Searching, saved places and recent destinations work offline and
 are stored only on the phone. Your location leaves the phone only when you choose to open walking
@@ -356,7 +376,7 @@ is then planned again). They are read at every later start.
 Timetables, under Advanced in the side menu, shows whether the built-in or downloaded ones are in use, and checks
 right away. A file in a layout the installed app does not know is skipped, and one that fails to
 read is dropped for the bundled copy. A new APK drops the downloaded files, as it carries newer ones.
-Stops that GTT adds are drawn and planned with at once but are not found by name in search until the
+Stops that GTT adds are planned with at once but are not found by name in search until the
 search database is rebuilt into a new APK. Run the workflow by hand from the Actions tab to publish
 right away.
 

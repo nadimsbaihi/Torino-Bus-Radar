@@ -130,10 +130,13 @@ internal suspend fun MainActivity.planForLater(
     val options = plan.options.filter { worth(it.totalSeconds, leaveOffset(it.bus, it.mixed, null)) }
     val train = plan.train?.takeIf { worth(it.estimatedTotalSeconds, leaveOffset(null, null, it)) }
     val trainFirst = train != null && (plan.trainFirst || options.isEmpty())
-    plannedFrom = if (trainFirst) plan.trainFrom else plan.from
     when {
-        train != null && trainFirst -> displayJourney(destination, address, null, train, frame = true)
-        options.isNotEmpty() -> showLaterOptions(destination, address, options)
+        train != null || options.isNotEmpty() -> {
+            val rides = options.map { it.asTrip(plan.from) }
+            val rail = listOfNotNull(train?.let { Trip(train = it, from = plan.trainFrom) })
+            showTrips(destination, address, if (trainFirst) rail + rides else rides + rail, null,
+                note = if (busesKnown) R.string.when_from_timetable else R.string.when_no_buses)
+        }
         walkSeconds <= LONGEST_WALK_ALONE_SECONDS -> showWalkingOnly(destination, address,
             if (plan.train != null || plan.options.isNotEmpty()) R.string.no_ride_beats_walking else R.string.planned_none, null)
         else -> showJourneyMessage(getString(R.string.planned_none), R.drawable.ic_info,

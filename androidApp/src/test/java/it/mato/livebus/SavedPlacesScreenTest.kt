@@ -260,6 +260,31 @@ class SavedPlacesScreenTest {
         assertEquals(activity.getString(R.string.edit_saved_place), binding.savedPlaceButton.contentDescription)
     }
 
+    @Test fun aRowOfTheListAnswersToTapsDespiteItsPencil() {
+        SavedPlaces(RuntimeEnvironment.getApplication()).save(SavedPlace("a", "Work", "", 45.07, 7.66))
+        val (activity, _) = screen()
+        activity.showAllSavedPlaces()
+        val list = dialog().listView
+        // A list ignores taps on a row that has anything focusable in it, as an ImageButton is by itself.
+        assertFalse(list.adapter.getView(0, null, list).hasExplicitFocusable())
+    }
+
+    @LooperMode(LooperMode.Mode.PAUSED)
+    @Test fun pickingASavedStopGoesThereToo() {
+        SavedPlaces(RuntimeEnvironment.getApplication())
+            .save(SavedPlace("a", "Campo 47 (3204)", "Line 4", 45.07, 7.66, stopId = "3204"))
+        val (activity, binding) = screen()
+
+        activity.showAllSavedPlaces()
+        dialog().listView.performItemClick(null, 0, 0L)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertEquals("Campo 47 (3204)", binding.destinationInput.text.toString())
+        assertEquals(45.07, directDestination(activity)!!.latitude, 1e-9)
+        assertEquals(View.VISIBLE, binding.journeyCard.visibility)
+        assertNull("not the list of its buses", activity.openStop)
+    }
+
     @Test fun pressingAndHoldingTheBookmarkWithNothingSavedSaysSo() {
         val (activity, binding) = screen()
 

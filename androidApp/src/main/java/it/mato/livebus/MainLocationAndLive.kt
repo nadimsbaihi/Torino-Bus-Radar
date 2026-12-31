@@ -92,9 +92,11 @@ internal fun MainActivity.startRefreshing(forceRefresh: Boolean = false) {
                     val lost = updateJourneyTimes()
                     // The metro, the trains and a bus by the timetable leave by the clock; for a live bus the
                     // next positions say more.
-                    if (firstTrain() != null || ridesByTimetable) replanIfLost(lost)
+                    if (firstTrain() != null || ridesByTimetable || panelView == PanelView.TRIPS) replanIfLost(lost)
                     // A reminder can end by itself, or from its notification.
+                    followRide()
                     updateReminderPill()
+                    refreshRadar()
                 }
             }
             while (isActive) {
@@ -124,10 +126,14 @@ private fun MainActivity.trackLiveBuses(vehicles: List<LiveVehicle>) {
         val tracked = withContext(Dispatchers.Default) {
             runCatching { transitIndex.trackVehicles(vehicles) }.getOrNull()
         }
-        withContext(Dispatchers.Default) { BusSpeedStore.save(applicationContext) }
+        withContext(Dispatchers.Default) {
+            BusSpeedStore.save(applicationContext)
+            TerminusWaitStore.save(applicationContext)
+        }
         if (tracked == null || planningJob?.isActive == true) return@launch
         trackedFleet = tracked
         trackedAt = at
+        refreshRadar()
         // Out of sight there is nobody to plan again for; the next positions come with the next visit.
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
         val lost = updateJourneyTimes(tracked)
@@ -177,6 +183,7 @@ private suspend fun MainActivity.fetchVehicles(forceRefresh: Boolean) {
             trackLiveBuses(filtered)
             if (!activeBusNeedsReplan(filtered) || !requestAutomaticReplan()) renderVehicles()
             refreshStopArrivals()
+            refreshIncomingBuses?.invoke()
         }
         .onFailure {
             if (it is CancellationException) throw it
@@ -189,6 +196,7 @@ private suspend fun MainActivity.fetchVehicles(forceRefresh: Boolean) {
             updateJourneyNotice()
             renderVehicles()
             refreshStopArrivals()
+            refreshIncomingBuses?.invoke()
             setLiveStatus(getString(R.string.feed_unavailable), R.color.warning)
         }
 }
@@ -283,11 +291,12 @@ internal fun MainActivity.activeBusNeedsReplan(vehicles: List<LiveVehicle>): Boo
 
 /** Plans the journey on screen again; not over another destination being typed, which false says. */
 internal fun MainActivity.requestAutomaticReplan(@StringRes message: Int = R.string.bus_passed_replanning): Boolean {
+    if (plannedDestination?.let { ridingTo(it.second) } == true) return false
     val typed = binding.destinationInput.text.toString().trim()
     if (automaticReplanPending || typed.isEmpty() || typed != plannedDestination?.first ||
         binding.destinationInput.isPopupShowing) return false
     automaticReplanPending = true
-    findDestinationRoute(message)
+    findDestinationRoute(message, keepOpen = true)
     return true
 }
 
@@ -331,7 +340,7 @@ internal fun MainActivity.requestLocation(moveMap: Boolean = true) {
                 if (moveMap) {
                     // The zoom is the rider's, unless it shows so much that the way back to them is no help.
                     if (binding.map.zoomLevelDouble < LOCATE_MIN_ZOOM) binding.map.controller.setZoom(16.0)
-                    binding.map.controller.animateTo(here)
+                    glideTo(here)
                 }
                 renderVehicles()
             }
@@ -524,7 +533,6 @@ private fun MainActivity.startAfresh() {
     customStart = null
     travelTime = null
     plannedFrom = null
-    rideAnywayTo = null
     updateWhenChip()
     binding.drawer.closeDrawer(GravityCompat.START)
 }

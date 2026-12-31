@@ -48,45 +48,13 @@ class JourneyPanelTest {
     private fun ride(id: String, line: String, eta: Float, total: Float, from: TransitStop = board, leg: JourneyLeg? = null) =
         JourneyChoice(pattern(line, from), bus(id, line), from, 0, exit, 0f, 60f, 1, 0f, home.first, home.second,
             boardingEtaSeconds = eta, estimatedTotalSeconds = total, secondLeg = leg)
-    private fun option(ride: JourneyChoice, reason: OptionReason = OptionReason.BEST) =
-        JourneyOption(reason, ride, null, ride.estimatedTotalSeconds, 60f, ride.estimatedTotalSeconds)
-
-    @Test fun anOptionPickedByNameIsShownEvenWhenWalkingIsQuicker() {
-        val activity = screen()
-        // The walk takes about 37 minutes: quicker than the second option, not than the first.
-        activity.travelTime = TravelTime(TrainIndex.now().plusDays(1), false)
-        activity.plannedFrom = activity.travelTime!!.at
-        val quick = ride("a", "4", 200f, 900f)
-        val slow = ride("b", "9", 200f, 6_000f)
-        activity.showLaterOptions("Casa", home, listOf(option(quick), option(slow, OptionReason.LEAST_WALKING)))
-        assertFalse(activity.walkingMode)
-        assertEquals(2, activity.binding.journeyOptions.childCount)
-
-        activity.binding.journeyOptions.getChildAt(1).performClick()
-        assertFalse("the ride asked for stays", activity.walkingMode)
-        assertEquals("b", activity.journeyChoice!!.vehicle.id)
-        assertEquals(1, activity.selectedOption)
-        // On foot there is nothing to pick among.
-        activity.selectWalkingMode(frame = false)
-        assertEquals(View.GONE, activity.binding.journeyOptions.visibility)
-    }
-
-    @Test fun aLaterRideIsNotBeatenByTheWaitForIt() {
-        val activity = screen()
-        activity.travelTime = TravelTime(TrainIndex.now().plusDays(1), true)
-        activity.plannedFrom = activity.travelTime!!.at.minusHours(2)
-        // Counted from two hours before; the ride itself takes ten minutes.
-        activity.showLaterOptions("Casa", home, listOf(option(ride("a", "4", 6_600f, 7_200f))))
-        assertFalse(activity.walkingIsFaster)
-        assertFalse(activity.walkingMode)
-    }
 
     @Test fun nobodyIsSentOnAWalkOfHours() {
         val activity = screen()
         assertTrue(activity.worthTaking(8 * 3_600f, 2 * 3_600f))
         activity.currentLocation = GeoPoint(45.0, 7.5)
-        activity.displayJourney("Lontano", 45.2 to 7.8, ride("a", "4", 60f, 90_000f), null, frame = false)
-        assertTrue(activity.walkingIsFaster)
+        activity.showTrips("Lontano", 45.2 to 7.8, listOf(Trip(bus = ride("a", "4", 60f, 90_000f))), null, frame = false)
+        assertEquals("the walk is not even listed", 1, activity.trips.size)
         assertFalse(activity.walkingMode)
     }
 
@@ -171,12 +139,10 @@ class JourneyPanelTest {
         val activity = controller.get()
         activity.displayJourney("Casa", home, ride("a", "4", 200f, 900f), null, frame = false)
         activity.plannedDestination = "Casa" to home
-        activity.rideAnywayTo = GeoPoint(home.first, home.second)
         activity.binding.destinationInput.setText("Por", false)
         val state = Bundle()
         controller.saveInstanceState(state)
         assertEquals("Casa", state.getString(MainActivity.GOING_TO))
-        assertTrue(state.getBoolean(MainActivity.RIDE_ANYWAY))
     }
 
     @Test fun theNextPanelDoesNotOpenAsIfPulledUp() {

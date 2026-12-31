@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A saved place in the list of them: tap the row to go, the pencil to rename or remove it. -->
+<!--
+A saved place in the list of them: tap the row to go, the pencil to rename or remove it. Focus is
+blocked for the whole row: a list ignores taps on a row with a focusable view in it, and an
+ImageButton makes itself focusable whatever its own android:focusable says.
+-->
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:descendantFocusability="blocksDescendants"
     android:gravity="center_vertical"
     android:minHeight="56dp"
     android:orientation="horizontal"
@@ -21,14 +26,12 @@
         android:textColor="@color/ink"
         android:textSize="16sp" />
 
-    <!-- Not focusable, or the list would stop answering to taps on the row. -->
     <ImageButton
         android:id="@+id/savedPlaceEdit"
         android:layout_width="48dp"
         android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/edit_saved_place"
-        android:focusable="false"
         android:src="@drawable/ic_edit"
         app:tint="@color/deep_green" />
 </LinearLayout>

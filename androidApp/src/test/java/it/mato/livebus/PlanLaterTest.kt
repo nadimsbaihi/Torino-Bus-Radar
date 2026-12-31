@@ -244,8 +244,7 @@ class PlanLaterTest {
                     { latitude, _ -> if (latitude == 45.1) 360f else 20_000f }, null, WalkingPreference.MORE, false))
         }
         activity.travelTime = TravelTime(tomorrow.atTime(7, 50), false)
-        activity.plannedFrom = plan.from
-        activity.showLaterOptions("Casa", 45.1 to 7.0, plan.options)
+        activity.showTrips("Casa", 45.1 to 7.0, plan.options.map { it.asTrip(plan.from) }, asOf = null)
 
         assertEquals("Tomorrow · Leave 07:53 · arrive 08:25", activity.binding.journeySummary.text.toString())
         val steps = activity.transitGuide!!.steps.joinToString { "${it.text} ${it.detail}" }

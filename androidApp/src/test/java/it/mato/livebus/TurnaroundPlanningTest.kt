@@ -142,4 +142,54 @@ class TurnaroundPlanningTest {
         // Long past its time with the bus still on the old run: it went to the depot instead.
         assertTrue(needsReplan(Turnaround("out", 400f, System.currentTimeMillis() - 20 * 60_000L)))
     }
+
+    @Test fun aBusSeenComingAndGoingTeachesHowLongItStood() {
+        val (out, back) = line(45.02)
+        val index = index(out, back)
+        val start = System.currentTimeMillis() / 1000 - 1_000
+        fun at(seconds: Int, lat: Double, trip: String = "out") =
+            index.layoverOf(LiveVehicle("bus", "r", trip, lat, 7.0, null, start + seconds), nowSeconds = start + seconds)
+        at(0, 45.015)
+        at(60, 45.0199)
+        // The feed names the run back before the bus moves: still the same wait.
+        at(400, 45.0199, "back")
+        at(720, 45.0199, "back")
+        at(780, 45.017, "back")
+        // It stood 690 s where the timetable says 300.
+        assertEquals(398, index.waits.wait("back", "other", 300, start + 780))
+        assertEquals("its own wait counts for more", 495, index.waits.wait("back", "bus", 300, start + 780))
+    }
+
+    @Test fun aBusAlreadyStandingTeachesNothing() {
+        val (out, back) = line(45.02)
+        val index = index(out, back)
+        val start = System.currentTimeMillis() / 1000 - 1_000
+        fun at(seconds: Int, lat: Double, trip: String) =
+            index.layoverOf(LiveVehicle("bus", "r", trip, lat, 7.0, null, start + seconds), nowSeconds = start + seconds)
+        at(0, 45.0199, "out")
+        at(60, 45.017, "back")
+        assertEquals(0, index.waits.revision)
+    }
+
+    @Test fun publishedWaitsAreAddedToWhatThePhoneKnows() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val now = System.currentTimeMillis() / 1000
+        val published = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(published).use {
+            it.write(TerminusWaits().apply { observe("published", "1", 600, now) }.serialize(now).toByteArray())
+        }
+        TerminusWaitStore.add(context, published.toByteArray().inputStream())
+        assertEquals(375, TerminusWaitStore.shared(context).wait("published", "2", 300, now))
+    }
+
+    @Test fun learnedWaitsSurviveARestartAndFade() {
+        val waits = TerminusWaits().apply { observe("p", "1", 600, 1_000_000) }
+        val restored = TerminusWaits().apply { restore(waits.serialize(1_000_100)) }
+        assertEquals(waits.wait("p", "2", 300, 1_000_100), restored.wait("p", "2", 300, 1_000_100))
+        assertEquals("forgotten after a fortnight", 300, restored.wait("p", "1", 300, 1_000_000 + 15 * 86_400L))
+        waits.observe("p", "1", 620, 1_000_030)
+        assertEquals("one wait, seen twice", 1, waits.revision)
+        waits.observe("p", "1", 5_000, 1_000_200)
+        assertEquals("a break is not a wait", 1, waits.revision)
+    }
 }

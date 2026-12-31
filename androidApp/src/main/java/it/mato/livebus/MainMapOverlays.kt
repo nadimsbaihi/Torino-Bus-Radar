@@ -141,13 +141,6 @@ internal fun MainActivity.setupMap(saved: Bundle?) {
                     toggleStopArrivals(stop, STOP_DOT_DP / 2)
                     return true
                 }
-                // With a course on show only its own stops answer: the rest are the way out of it.
-                if (highlightedVehicleId == null && point != null) {
-                    stopOverlay?.stopNear(point, projection, zoomLevelDouble)?.takeIf { it.id != openStop?.id }?.let { stop ->
-                        showStopArrivals(stop, 4)
-                        return true
-                    }
-                }
                 if (openStop != null) {
                     stopWindow?.close()
                     return true
@@ -264,7 +257,7 @@ internal fun MainActivity.renderVehicles() {
     val highlighted = highlightedVehicleId?.let { id -> visible.firstOrNull { it.id == id } }
     val markers = if (highlighted == null) visible else visible.filter { sameLine(it, highlighted) }
     drawJourneyLine()
-    if (journeyChoice == null && trainJourneyChoice == null) {
+    if (panelView == PanelView.RADAR || journeyChoice == null && trainJourneyChoice == null) {
         directDestination?.let { addExactDestinationMarker(it.latitude, it.longitude) }
     }
     addYouMarker()
@@ -273,7 +266,7 @@ internal fun MainActivity.renderVehicles() {
 
     // The course's stop dots stay under the buses; only journey markers rise above them.
     val journeyMarkers = binding.map.overlays.filterIsInstance<Marker>().filter { it !in courseOverlays }
-    val selectedIds = setOfNotNull(journeyChoice?.vehicle?.id, journeyChoice?.secondLeg?.vehicle?.id)
+    val selectedIds = pickedBuses()
 
     // Buses whose place is only estimated are drawn last, and only where they cover no other bus.
     binding.map.overlays.add(busFrameStart)
@@ -296,17 +289,18 @@ internal fun MainActivity.renderVehicles() {
             setInfoWindow(markerBubble)
             icon = busIcons.get(this@renderVehicles, vehicle.id in selectedIds,
                 transitIndex.displayHeading(vehicle), vehicleRoute, look, transitIndex.isTram(vehicle))
-            setOnMarkerClickListener { clickedMarker, mapView ->
+            setOnMarkerClickListener { clickedMarker, _ ->
                 clearAskedSpot()
+                if (panelView == PanelView.RADAR) {
+                    openRadarBus(vehicle.id)
+                    return@setOnMarkerClickListener true
+                }
                 // Tapping the bus whose course is showing leaves the course again.
                 if (highlightedVehicleId == vehicle.id) {
                     clearHighlightedCourse()
                     return@setOnMarkerClickListener true
                 }
-                describeBus(clickedMarker, vehicle)
-                highlightCourse(vehicle, transitIndex.matchDirection(vehicle))
-                clickedMarker.showInfoWindow()
-                mapView.controller.animateTo(clickedMarker.position)
+                openBus(clickedMarker, vehicle)
                 true
             }
         }
@@ -331,6 +325,14 @@ internal fun MainActivity.renderVehicles() {
 
 private fun MainActivity.sameLine(a: LiveVehicle, b: LiveVehicle) = normalizeRoute(a.routeId) == normalizeRoute(b.routeId)
 
+/** Opens the bubble of a bus over the course it follows. */
+internal fun MainActivity.openBus(marker: Marker, vehicle: LiveVehicle) {
+    describeBus(marker, vehicle)
+    highlightCourse(vehicle, transitIndex.matchDirection(vehicle))
+    marker.showInfoWindow()
+    glideTo(marker.position)
+}
+
 /** Fills the bubble of a bus: where it is going reads first, then how far and how fresh. */
 private fun MainActivity.describeBus(marker: Marker, vehicle: LiveVehicle) {
     val pattern = transitIndex.matchDirection(vehicle)
@@ -350,9 +352,16 @@ private fun MainActivity.describeBus(marker: Marker, vehicle: LiveVehicle) {
     marker.snippet = TextUtils.htmlEncode(details)
 }
 
+/** The buses drawn as the ones to catch: the journey's, or the one of the radar that gets there first. */
+private fun MainActivity.pickedBuses(): Set<String> =
+    if (panelView == PanelView.RADAR) setOfNotNull(radarBuses.firstOrNull { it.first }?.ride?.vehicle?.id)
+    else setOfNotNull(journeyChoice?.vehicle?.id, journeyChoice?.secondLeg?.vehicle?.id)
+
 internal fun MainActivity.visibleVehicles(): List<LiveVehicle> {
-    val selectedIds = setOfNotNull(journeyChoice?.vehicle?.id, journeyChoice?.secondLeg?.vehicle?.id)
+    val selectedIds = pickedBuses()
     return when {
+        panelView == PanelView.RADAR -> radarBuses.mapTo(HashSet()) { it.ride.vehicle.id }
+            .let { closing -> liveVehicles.filter { it.id in closing } }
         walkingMode || (trainJourneyChoice != null && mixedJourneyChoice == null) -> emptyList()
         journeyChoice != null -> liveVehicles.filter { it.id in selectedIds }
         selectedRoute != null -> liveVehicles.filter { normalizeRoute(it.routeId) == selectedRoute }
@@ -513,6 +522,8 @@ internal fun MainActivity.courseStopNear(point: GeoPoint?): TransitStop? {
 }
 
 private fun MainActivity.drawJourneyLine() {
+    // The trip the list puts first is no business of the radar's.
+    if (panelView == PanelView.RADAR) return
     if (walkingMode) {
         val destination = directDestination ?: return
         addWalkingConnector(startPoint, destination)
@@ -765,9 +776,18 @@ internal fun MainActivity.addYouMarker() {
     }.also { youMarker = it })
 }
 
+/** Moves the map to [point]. Two moves at once would both run on, and only the later one could be stopped. */
+internal fun MainActivity.glideTo(point: GeoPoint) {
+    binding.map.controller.stopAnimation(false)
+    binding.map.controller.animateTo(point)
+}
+
 internal fun MainActivity.frameCurrentJourney() {
     val destination = directDestination ?: return
-    val walkingPoints = if (walkingMode) {
+    val radar = panelView == PanelView.RADAR
+    val walkingPoints = if (radar) {
+        radarPoints()
+    } else if (walkingMode) {
         walkingPath(startPoint, destination).orEmpty()
     } else if (mixedJourneyChoice != null) {
         val mixed = mixedJourneyChoice!!
@@ -797,7 +817,7 @@ internal fun MainActivity.frameCurrentJourney() {
                 }.orEmpty())
         }.orEmpty()
     }
-    val transitPoints = if (walkingMode) emptyList() else {
+    val transitPoints = if (radar || walkingMode) emptyList() else {
         mixedJourneyChoice?.let { mixed ->
             journeyPoints(mixed.bus) + trainPoints(mixed.train)
         } ?: trainJourneyChoice?.let(::trainPoints) ?: journeyChoice?.let { choice ->
@@ -805,20 +825,23 @@ internal fun MainActivity.frameCurrentJourney() {
         }.orEmpty()
     }
     val points = transitPoints + walkingPoints + listOf(startPoint, destination)
-    binding.topControls.doOnLayout {
-        binding.map.doOnLayout {
-            if (directDestination != destination) return@doOnLayout
-            binding.map.controller.stopAnimation(false)
-            val padding = (32 * resources.displayMetrics.density).roundToInt()
-            val box = BoundingBox.fromGeoPoints(points)
-            val (freeWidth, freeHeight) = freeMap()
-            val width = (freeWidth - 2 * padding).coerceAtLeast(1)
-            val height = (freeHeight - 2 * padding).coerceAtLeast(1)
-            val zoom = MapView.getTileSystem().getBoundingBoxZoom(box, width, height)
-                .coerceIn(binding.map.minZoomLevel, 18.0)
-            updateMapInsets()
-            binding.map.controller.setZoom(floor(zoom))
-            binding.map.controller.setCenter(box.centerWithDateLine)
+    // The panel first: what was just put in it decides how much of the map it leaves.
+    binding.journeyCard.doOnLayout {
+        binding.topControls.doOnLayout {
+            binding.map.doOnLayout {
+                if (directDestination != destination) return@doOnLayout
+                binding.map.controller.stopAnimation(false)
+                val padding = (32 * resources.displayMetrics.density).roundToInt()
+                val box = BoundingBox.fromGeoPoints(points)
+                val (freeWidth, freeHeight) = freeMap()
+                val width = (freeWidth - 2 * padding).coerceAtLeast(1)
+                val height = (freeHeight - 2 * padding).coerceAtLeast(1)
+                val zoom = MapView.getTileSystem().getBoundingBoxZoom(box, width, height)
+                    .coerceIn(binding.map.minZoomLevel, 18.0)
+                updateMapInsets()
+                binding.map.controller.setZoom(floor(zoom))
+                binding.map.controller.setCenter(box.centerWithDateLine)
+            }
         }
     }
 }

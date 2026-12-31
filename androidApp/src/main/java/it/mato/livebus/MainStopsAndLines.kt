@@ -1,11 +1,10 @@
 package it.mato.livebus
 
-import it.mato.livebus.databinding.ItemPlaceSuggestionBinding
+import it.mato.livebus.databinding.DialogIncomingBusesBinding
+import it.mato.livebus.databinding.ItemIncomingBusBinding
 import androidx.core.view.doOnLayout
-import androidx.core.widget.ImageViewCompat
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
-import android.content.res.ColorStateList
 import android.view.View
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -23,46 +22,21 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private const val STOP_ZOOM = 17.5
-private const val NEARBY_STOPS = 12
-
-/** Draws every stop under the buses, once the timetable that lists them has been read. */
-internal fun MainActivity.addStopsToMap() {
-    lifecycleScope.launch {
-        val directory = try {
-            withContext(Dispatchers.Default) { stopDirectory }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            android.util.Log.w(MainActivity.TAG, "Stops could not be loaded", error)
-            return@launch
-        }
-        val overlay = StopOverlay(directory, getColor(R.color.deep_green), getColor(R.color.card),
-            resources.displayMetrics.density)
-        stopOverlay?.let { binding.map.overlays.remove(it) }
-        stopOverlay = overlay
-        // Over the photo labels and place names, under the journey, the course and the buses.
-        val above = maxOf(binding.map.overlays.indexOf(placeLabels), photoLabels.maxOfOrNull { binding.map.overlays.indexOf(it) } ?: -1)
-        binding.map.overlays.add(above + 1, overlay)
-        binding.map.invalidate()
-    }
-}
+// How much longer than the straight line a walk is, when the streets cannot be measured.
+private const val STREET_FACTOR = 1.3f
 
 /** Takes the map to [stop] and lists its next buses there. */
 internal fun MainActivity.openStop(stop: TransitStop) {
     binding.destinationInput.dismissDropDown()
     if (binding.journeyCard.visibility == View.VISIBLE) closeJourney()
     if (binding.map.zoomLevelDouble < STOP_ZOOM) binding.map.controller.setZoom(STOP_ZOOM)
-    binding.map.controller.animateTo(GeoPoint(stop.latitude, stop.longitude))
+    glideTo(GeoPoint(stop.latitude, stop.longitude))
     showStopArrivals(stop, 4)
 }
 
-/** Opens the stop a search result or a favourite stands for; false when it is not one, but a place to go. */
+/** Opens the stop a search result stands for; false when the timetable does not know it: a place to go then. */
 internal suspend fun MainActivity.openAsStop(place: OfflinePlace): Boolean {
-    val stopId = if (place.kind == SavedPlace.KIND) savedPlaces.byName(place.name)?.stopId else null
-    if (stopId == null && place.kind != StopDirectory.BUS_STOP) return false
-    val stop = withContext(Dispatchers.Default) {
-        if (stopId != null) stopDirectory.byId(stopId) else stopDirectory.find(place)
-    } ?: return false
+    val stop = withContext(Dispatchers.Default) { stopDirectory.find(place) } ?: return false
     binding.destinationInput.setText("", false)
     hideKeyboard()
     openStop(stop)
@@ -80,7 +54,7 @@ internal fun MainActivity.goToStop(stop: TransitStop) {
     planTo(OfflinePlace(name, name, stop.latitude, stop.longitude, "place", true))
 }
 
-/** Keeps [stop] among the saved places, or takes it out: its buses are then two taps away. */
+/** Keeps [stop] among the saved places, to go to, or takes it out. */
 internal fun MainActivity.toggleFavouriteStop(stop: TransitStop) {
     val saved = savedPlaces.byStop(stop.id)
     if (saved != null) {
@@ -101,38 +75,97 @@ internal fun MainActivity.toggleFavouriteStop(stop: TransitStop) {
 internal fun MainActivity.linesText(lines: List<String>): String =
     resources.getQuantityString(R.plurals.stop_lines, lines.size, lines.joinToString(", "))
 
-/** The stops around the rider as a list: the same as tapping them, for anyone who cannot aim at a map. */
-internal fun MainActivity.showNearbyStops() {
-    lifecycleScope.launch {
-        // Around the rider when their place is known, otherwise around the middle of the map.
-        val located = originLocation != null || customStart != null
-        val from = if (located) startPoint
-            else GeoPoint(binding.map.mapCenter.latitude, binding.map.mapCenter.longitude)
-        val (stops, lines) = withContext(Dispatchers.Default) {
-            val near = stopDirectory.nearest(from.latitude, from.longitude, NEARBY_STOPS)
-            near to near.map { stopDirectory.linesAt(it.first.id) }
+/** The buses about to reach the rider, as a list that follows the live feed while it is open. */
+internal fun MainActivity.showIncomingBuses() {
+    val view = DialogIncomingBusesBinding.inflate(layoutInflater)
+    val rows = object : ArrayAdapter<IncomingBus>(this, 0) {
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val row = convertView?.let(ItemIncomingBusBinding::bind)
+                ?: ItemIncomingBusBinding.inflate(layoutInflater, parent, false)
+            val bus = getItem(position) ?: return row.root
+            val headsign = TransitIndex.readableCase(bus.headsign)
+            val minutes = ceilMinutes(bus.etaSeconds)
+            row.incomingLine.text = bus.route
+            row.incomingHeadsign.text = headsign
+            row.incomingEta.text = getString(R.string.stop_arrival_eta, minutes)
+            row.incomingStop.text = getString(R.string.incoming_bus_stop, TransitIndex.cleanStopName(bus.stop.name),
+                ceilMinutes(DepartureTiming.walkSeconds(bus.metres)))
+            row.incomingNext.text = bus.nextEtaSeconds?.let { getString(R.string.incoming_bus_next, ceilMinutes(it)) }.orEmpty()
+            row.incomingNext.visibility = if (bus.nextEtaSeconds == null) View.GONE else View.VISIBLE
+            row.root.contentDescription = listOf(getString(R.string.stop_arrival_row, bus.route, headsign, minutes),
+                row.incomingStop.text, row.incomingNext.text).filter { it.isNotEmpty() }.joinToString(". ")
+            return row.root
         }
-        if (isFinishing || isDestroyed) return@launch
-        val rows = object : ArrayAdapter<TransitStop>(this@showNearbyStops, 0, stops.map { it.first }) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val row = convertView?.let(ItemPlaceSuggestionBinding::bind)
-                    ?: ItemPlaceSuggestionBinding.inflate(layoutInflater, parent, false)
-                val (stop, metres) = stops[position]
-                row.suggestionIcon.setImageResource(R.drawable.ic_bus)
-                ImageViewCompat.setImageTintList(row.suggestionIcon, ColorStateList.valueOf(getColor(R.color.deep_green)))
-                row.suggestionName.text = getString(R.string.nearby_stop_row, stopTitle(stop), formatDistance(context, metres))
-                row.suggestionDetail.text = linesText(lines[position])
-                row.suggestionDetail.maxLines = 2
-                return row.root
-            }
-        }
-        MaterialAlertDialogBuilder(this@showNearbyStops)
-            // Without a position the distances are from the map, which has to be said.
-            .setTitle(if (located) R.string.nearby_stops else R.string.stops_mid_map)
-            .setAdapter(rows) { _, position -> openStop(stops[position].first) }
-            .setNegativeButton(R.string.close, null)
-            .show()
     }
+    view.incomingList.adapter = rows
+    // Around the rider when their place is known, otherwise around the middle of the map, which has to be said.
+    val located = originLocation != null || customStart != null
+    val from = if (located) startPoint else GeoPoint(binding.map.mapCenter.latitude, binding.map.mapCenter.longitude)
+    val dialog = MaterialAlertDialogBuilder(this)
+        .setTitle(if (located) R.string.incoming_buses else R.string.incoming_mid_map)
+        .setView(view.root)
+        .setNegativeButton(R.string.close, null)
+        .setOnDismissListener {
+            incomingJob?.cancel()
+            refreshIncomingBuses = null
+        }
+        .show()
+    view.incomingList.setOnItemClickListener { _, _, position, _ ->
+        val bus = rows.getItem(position) ?: return@setOnItemClickListener
+        dialog.dismiss()
+        showBus(bus.vehicleId)
+    }
+    var reachable: List<Pair<TransitStop, Float>>? = null
+    refreshIncomingBuses = {
+        incomingJob?.cancel()
+        incomingJob = lifecycleScope.launch {
+            val hidden = BusFilter.hidden(this@showIncomingBuses)
+            val vehicles = liveVehicles.filter { normalizeRoute(it.routeId) !in hidden }
+            // The walks stay the same while the list is open: only the buses move.
+            val stops = reachable ?: stopsInWalkingDistance(from).also { reachable = it }
+            val coming = withContext(Dispatchers.Default) {
+                IncomingBuses.near(transitIndex.trackVehicles(vehicles), stops,
+                    AlertPreferences.spareMinutes(this@showIncomingBuses))
+            }
+            view.incomingProgress.visibility = View.GONE
+            view.incomingEmpty.visibility = if (coming.isEmpty()) View.VISIBLE else View.GONE
+            rows.setNotifyOnChange(false)
+            rows.clear()
+            rows.addAll(coming)
+            rows.notifyDataSetChanged()
+        }
+    }
+    refreshIncomingBuses?.invoke()
+}
+
+/** The stops close enough to walk to from [from], with the walk along the streets to each. */
+private suspend fun MainActivity.stopsInWalkingDistance(from: GeoPoint): List<Pair<TransitStop, Float>> =
+    withContext(Dispatchers.Default) {
+        val walks = try {
+            offlineCity.walkingDistancesFrom(from.latitude, from.longitude, IncomingBuses.REACH_METRES)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w(MainActivity.TAG, "Walks to the stops could not be measured", error)
+            null
+        }
+        // No walk is shorter than the straight line, so these are all there can be. One the streets do not
+        // reach in ten minutes, across the river or the railway, is dropped.
+        stopDirectory.within(from.latitude, from.longitude, IncomingBuses.REACH_METRES).mapNotNull { (stop, straight) ->
+            val metres = if (walks == null) straight * STREET_FACTOR else walks.metresTo(stop.latitude, stop.longitude)
+            metres?.takeIf { it <= IncomingBuses.REACH_METRES }?.let { stop to it }
+        }
+    }
+
+/** Takes the map to a bus and opens it there, as a tap on it would. */
+internal fun MainActivity.showBus(vehicleId: String) {
+    if (binding.journeyCard.visibility == View.VISIBLE || journeyChoice != null || trainJourneyChoice != null) closeJourney()
+    // With one line or one course on show, the bus may not be on the map.
+    if (shownLine != null) clearShownLine() else if (highlightedVehicleId != null) clearHighlightedCourse()
+    renderVehicles()
+    val marker = binding.map.overlays.filterIsInstance<BusMarker>()
+        .firstOrNull { (it.relatedObject as? LiveVehicle)?.id == vehicleId } ?: return
+    openBus(marker, marker.relatedObject as LiveVehicle)
 }
 
 /** Shows only the buses of [line] and the road they follow, until the pill that says so is dismissed. */

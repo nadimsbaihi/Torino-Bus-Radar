@@ -13,7 +13,6 @@ import android.view.inputmethod.InputMethodManager
 import androidx.annotation.DrawableRes
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.chip.Chip
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +44,11 @@ internal fun MainActivity.replanForPreset() {
         (directDestination != null || planningJob?.isActive == true)) findDestinationRoute()
 }
 
-internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.string.finding_address) {
+/** Plans to the destination typed. With [keepOpen] it is the same journey looked at again: the trip opened stays open if it can. */
+internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.string.finding_address, keepOpen: Boolean = false) {
     val destination = binding.destinationInput.text.toString().trim()
+    // Trips being compared stay in sight until the new ones are there to replace them.
+    val quiet = keepOpen && panelView != PanelView.STEPS && destination == plannedDestination?.first
     val searchTrains = includeTrains
     val preference = walkingPreference
     // Planned again after the time chosen has gone by, the journey is one for now.
@@ -71,25 +73,26 @@ internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.strin
     walkMeasureJob?.cancel()
     planningJob = lifecycleScope.launch {
         val started = SystemClock.elapsedRealtime()
-        journeyTimesAsOf = null
         binding.searchProgress.visibility = View.VISIBLE
-        journeyOptions = emptyList()
-        showOptionsRow(false)
-        journeyChoice = null
-        trainJourneyChoice = null
-        mixedJourneyChoice = null
-        laterBuses = emptyList()
-        walkingFromOrigin = null
-        walkingFromDestination = null
-        plannedFrom = null
-        selectedRoute = null
-        selectedPattern = null
-        highlightedVehicleId = null
-        directDestination = lastGeocodedAddress?.takeIf { it.first == destination }?.second
-            ?.let { GeoPoint(it.first, it.second) }
-        showJourneyMessage(getString(message))
-        binding.journeyTitle.setText(R.string.planning_journey)
-        renderVehicles()
+        if (!keepOpen) openRide = null
+        if (!quiet) {
+            journeyTimesAsOf = null
+            journeyChoice = null
+            trainJourneyChoice = null
+            mixedJourneyChoice = null
+            laterBuses = emptyList()
+            walkingFromOrigin = null
+            walkingFromDestination = null
+            plannedFrom = null
+            selectedRoute = null
+            selectedPattern = null
+            highlightedVehicleId = null
+            directDestination = lastGeocodedAddress?.takeIf { it.first == destination }?.second
+                ?.let { GeoPoint(it.first, it.second) }
+            showJourneyMessage(getString(message))
+            binding.journeyTitle.setText(R.string.planning_journey)
+            renderVehicles()
+        }
         try {
             coroutineScope {
                 val chosenStart = customStart
@@ -137,7 +140,8 @@ internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.strin
                 refreshSavedPlaceButton()
                 renderVehicles()
                 // A map not laid out yet, as after a rotation, would play the move later, over the journey's framing.
-                if (binding.map.isLayoutOccurred) binding.map.controller.animateTo(directDestination)
+                if (quiet) Unit
+                else if (binding.map.isLayoutOccurred) directDestination?.let(::glideTo)
                 else binding.map.controller.setCenter(directDestination)
                 val origin = originTask.await()
                 if (origin == null) {
@@ -211,14 +215,13 @@ internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.strin
                             includeTrains = searchTrains,
                             tracked = fleet
                         ), onDirectJourney = { direct ->
-                            withContext(Dispatchers.Main) {
+                            if (!quiet) withContext(Dispatchers.Main) {
                                 val trainChoice = trainTask.await()
                                     ?.takeIf { worthTaking(it.estimatedTotalSeconds, walkSeconds) }
                                 val bus = direct?.takeIf { worthTaking(it.estimatedTotalSeconds, walkSeconds) }
                                 if (bus != null || trainChoice != null) {
-                                    displayJourney(destination, address, bus, trainChoice, frame = true)
-                                    JourneyGuideRenderer.appendNote(binding.sharedDirections,
-                                        getString(R.string.checking_transfers))
+                                    showTrips(destination, address, byScore(listOfNotNull(bus?.let { Trip(bus = it) }), trainChoice),
+                                        plannedAt, note = R.string.checking_transfers)
                                     shown = true
                                 }
                             }
@@ -264,13 +267,10 @@ internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.strin
                         else R.string.no_direct_route
                     ), null, MessageAction(R.string.retry) { refreshJourney() })
                 } else {
-                    val before = shownRide()
-                    showJourneyOptions(destination, address, worthOptions, trainChoice, frame = !shown)
-                    if (shown && shownRide() != before) frameCurrentJourney()
-                    // From here the times are kept current; every option's count from the same moment.
-                    optionsPlannedAt = plannedAt
-                    journeyTimesAsOf = plannedAt
-                    updateJourneyTimes()
+                    val before = trips.firstOrNull()
+                    val rides = byScore(worthOptions.sortedBy { it.score }.map { it.asTrip() }, trainChoice)
+                    showTrips(destination, address, rides, plannedAt, frame = !shown && !quiet)
+                    if (shown && openRide == null && before?.sameRide(trips.first()) == false) frameCurrentJourney()
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -289,10 +289,14 @@ internal fun MainActivity.findDestinationRoute(@StringRes message: Int = R.strin
     }
 }
 
-/** What tells the ride on screen from another, whatever its times. */
-private fun MainActivity.shownRide(): List<Any?> = listOf(walkingMode, journeyChoice?.vehicle?.id, journeyChoice?.boardAt?.id,
-    journeyChoice?.destination?.id, journeyChoice?.secondLeg?.vehicle?.id, trainJourneyChoice?.number,
-    trainJourneyChoice?.boardAt?.id, trainJourneyChoice?.departureSeconds)
+/** [rides] in their order, and the [train] or metro alone where the rider's idea of walking puts it. */
+private fun MainActivity.byScore(rides: List<Trip>, train: ScheduledTrainJourney?): List<Trip> {
+    if (train == null) return rides
+    fun score(trip: Trip) = walkingPreference.score(trip.totalSeconds, trip.walkingMetres)
+    val trip = Trip(train = train)
+    val at = rides.indexOfFirst { score(it) > score(trip) }.takeIf { it >= 0 } ?: rides.size
+    return rides.take(at) + trip + rides.drop(at)
+}
 
 private suspend fun <T> timed(label: String, block: suspend () -> T): T {
     val started = SystemClock.elapsedRealtime()
@@ -311,111 +315,13 @@ internal fun MainActivity.displayJourney(
     frame: Boolean
 ) = displayJourney(destination, address, busChoice, trainChoice, null, frame)
 
-/**
- * Shows the best journey among [options] (or the train, if that is better), with a chip for
- * each alternative the planner offers beside it.
- */
-private fun MainActivity.showJourneyOptions(
-    destination: String,
-    address: Pair<Double, Double>,
-    options: List<JourneyOption>,
-    trainChoice: ScheduledTrainJourney?,
-    frame: Boolean
-) {
-    journeyOptions = options
-    plannedDestination = destination to address
-    val best = options.firstOrNull()
-    displayJourney(destination, address, best?.bus, trainChoice, best?.mixed, frame)
-    // The best option weighs walking too, so it can lose to the walk while a quicker one beats it:
-    // then the quickest ride is shown, not the walk.
-    if (walkingMode && walkingIsFaster) {
-        val quickest = options.filter { it.totalSeconds < directWalkingSeconds }.minByOrNull { it.totalSeconds }
-        val train = trainChoice?.takeIf { it.estimatedTotalSeconds < directWalkingSeconds }
-        if (train != null && (quickest == null || train.estimatedTotalSeconds < quickest.totalSeconds)) {
-            displayJourney(destination, address, null, train, null, frame, remember = false)
-        } else if (quickest != null) {
-            displayJourney(destination, address, quickest.bus, null, quickest.mixed, frame, remember = false)
-        }
-    }
-    selectedOption = options.indexOfFirst { option ->
-        if (mixedJourneyChoice != null) option.mixed == mixedJourneyChoice
-        else trainJourneyChoice == null && option.bus != null && option.bus == journeyChoice
-    }
-    renderJourneyOptionChips()
-}
-
 /** The rides that stand in for live ones, with [reason] for it; their times count from [from] / [plannedAt]. */
 internal fun MainActivity.showTimetableOptions(
     destination: String, address: Pair<Double, Double>, options: List<JourneyOption>, from: LocalDateTime,
     plannedAt: Long, @StringRes reason: Int
 ) {
     timetableReason = reason
-    plannedFrom = from
-    optionsPlannedAt = plannedAt
-    journeyTimesAsOf = plannedAt
-    showJourneyOptions(destination, address, options, null, frame = true)
-    updateJourneyTimes()
-}
-
-/** The journeys found for another time, the best first, with a chip for each. */
-internal fun MainActivity.showLaterOptions(
-    destination: String, address: Pair<Double, Double>, options: List<JourneyOption>
-) {
-    journeyOptions = options
-    plannedDestination = destination to address
-    val best = options.first()
-    displayJourney(destination, address, best.bus, null, best.mixed, frame = true)
-    selectedOption = 0
-    if (walkingMode) {
-        fun takes(option: JourneyOption) = option.totalSeconds - leaveOffset(option.bus, option.mixed, null)
-        val quickest = options.minBy(::takes)
-        if (takes(quickest) < directWalkingSeconds) {
-            displayJourney(destination, address, quickest.bus, null, quickest.mixed, frame = true, remember = false)
-            selectedOption = options.indexOf(quickest)
-        }
-    }
-    renderJourneyOptionChips()
-}
-
-/** The rider picked another of the planner's options: show it, whatever the train would do. */
-private fun MainActivity.selectJourneyOption(index: Int) {
-    val option = journeyOptions.getOrNull(index) ?: return
-    val (destination, address) = plannedDestination ?: return
-    if (index == selectedOption) return
-    // Asked for by name, it is shown even when walking is quicker.
-    rideAnywayTo = GeoPoint(address.first, address.second)
-    if (travelTime == null) journeyTimesAsOf = optionsPlannedAt
-    displayJourney(destination, address, option.bus, null, option.mixed, frame = true, remember = false)
-    selectedOption = index
-    renderJourneyOptionChips()
-    // It was planned with the others, a while ago by now.
-    if (travelTime != null) return
-    updateJourneyTimes()
-}
-
-/** The other journeys on offer and the label that names them come and go together. */
-private fun MainActivity.showOptionsRow(show: Boolean) {
-    binding.journeyOptions.visibility = if (show) View.VISIBLE else View.GONE
-}
-
-private fun MainActivity.renderJourneyOptionChips() {
-    val group = binding.journeyOptions
-    group.setOnCheckedStateChangeListener(null)
-    group.removeAllViews()
-    // Not while a train alone is showing (selectedOption is -1 then), nor for a single option or beside the walk.
-    val show = journeyOptions.size > 1 && selectedOption >= 0 && !walkingMode
-    showOptionsRow(show)
-    if (!show) return
-    journeyOptions.forEachIndexed { index, option ->
-        val chip = Chip(this, null, com.google.android.material.R.attr.chipStyle).apply {
-            id = View.generateViewId()
-            text = optionLabel(option, optionMinutes(index))
-            isCheckable = true
-            isChecked = index == selectedOption
-        }
-        group.addView(chip)
-        chip.setOnClickListener { selectJourneyOption(index) }
-    }
+    showTrips(destination, address, options.map { it.asTrip(from) }, plannedAt)
 }
 
 internal fun MainActivity.displayJourney(
@@ -458,39 +364,43 @@ internal fun MainActivity.displayJourney(
     missingConnectionRefreshes = 0
     journeyChoice = if (useMixed) mixedChoice?.bus else if (useTrain) null else busChoice
     trainJourneyChoice = if (useMixed) mixedChoice?.train else if (useTrain) trainChoice else null
-    val transitSeconds = mixedJourneyChoice?.estimatedTotalSeconds
-        ?: trainJourneyChoice?.estimatedTotalSeconds
-        ?: journeyChoice!!.estimatedTotalSeconds
     walkingMode = false
-    directDestination = GeoPoint(address.first, address.second)
-    directWalkingMetres = directWalkingDistance(address.first, address.second)
-    directWalkingSeconds = directWalkingMetres / WALKING_METRES_PER_SECOND
+    measureWholeWalk(address)
     val choice = journeyChoice
     selectedRoute = choice?.pattern?.route
     selectedPattern = choice?.pattern
     highlightedVehicleId = null
     val wasShowingSteps = binding.journeyCard.visibility == View.VISIBLE &&
         binding.journeySteps.childCount > 0
-    walkingIsFaster = directWalkingSeconds < transitSeconds - rideLeaveOffset()
     transitGuide = composeGuide()
-    binding.journeyTitle.text = getString(R.string.transit_summary, minutes(transitSeconds - rideLeaveOffset()))
-    showSummary(transitSeconds)
+    binding.journeyTitle.text = getString(R.string.transit_summary, minutes(shownTrip().travelSeconds()))
+    showSummary(transitSeconds())
     JourneyGuideRenderer.render(this, layoutInflater, binding.journeySteps, binding.sharedDirections,
         transitGuide!!, ::openWalkingDirections)
-    updateModeSwitch()
+    updateJourneyNotice()
     refreshLaterBuses()
     showAlertRow()
     updateAlertButton()
     // A journey already pulled open stays open through live updates; a new one starts at the peek.
     showJourneySheet(if (wasShowingSteps) null else BottomSheetBehavior.STATE_COLLAPSED)
-    // Quicker on foot: the journey says so and walks, with the ride a tap away. A ride the rider
-    // chose anyway stays through live updates, and nobody is sent on a walk of hours unasked.
-    if (walkingIsFaster && directWalkingSeconds <= LONGEST_WALK_ALONE_SECONDS && rideAnywayTo != directDestination) {
-        selectWalkingMode(frame)
-        return
-    }
     renderVehicles()
     if (frame) frameCurrentJourney()
+}
+
+internal fun MainActivity.measureWholeWalk(address: Pair<Double, Double>) {
+    directDestination = GeoPoint(address.first, address.second)
+    directWalkingMetres = directWalkingDistance(address.first, address.second)
+    directWalkingSeconds = directWalkingMetres / WALKING_METRES_PER_SECOND
+}
+
+/** The journey on screen, as a trip of the list. */
+private fun MainActivity.shownTrip(): Trip = mixedJourneyChoice?.let { Trip(mixed = it, from = plannedFrom) }
+    ?: Trip(bus = journeyChoice, train = trainJourneyChoice, from = plannedFrom)
+
+private fun MainActivity.keepShown(trip: Trip) {
+    mixedJourneyChoice = trip.mixed
+    journeyChoice = trip.mixed?.bus ?: trip.bus
+    trainJourneyChoice = trip.mixed?.train ?: trip.train
 }
 
 /** The steps of the ride on screen, with everything worth knowing about it. */
@@ -522,32 +432,21 @@ private fun MainActivity.composeGuide(): JourneyGuide {
 private fun MainActivity.drawnAsTram(vehicle: LiveVehicle) = transitIndex.isTram(vehicle)
 
 /**
- * Moves the times of the journey on screen on to now, from [tracked] when fresh positions came.
- * True when its first ride or a change in it can no longer be made, so it has to be planned again.
+ * Moves the times of the journey on screen and of the trips listed on to now, from [tracked] when fresh
+ * positions came. True when one the rider is looking at can no longer be made, so it is time to plan again.
  */
 internal fun MainActivity.updateJourneyTimes(tracked: List<TrackedVehicle>? = null): Boolean {
+    val tripLost = moveTrips(tracked)
+    return updateShownTimes(tracked) || tripLost
+}
+
+private fun MainActivity.updateShownTimes(tracked: List<TrackedVehicle>?): Boolean {
     val asOf = journeyTimesAsOf ?: return false
     // While a new plan is on its way the panel says so; it is not the old journey's to write in.
     if (transitGuide == null && !walkingMode) return false
     val now = SystemClock.elapsedRealtime()
-    val elapsed = (now - asOf) / 1000f
-    var changeLost = false
-    val mixed = mixedJourneyChoice
-    val bus = journeyChoice
-    val train = trainJourneyChoice
-    if (mixed != null) {
-        val updated = LiveTimes.mixed(mixed, elapsed, tracked)
-        mixedJourneyChoice = updated.journey
-        journeyChoice = updated.journey.bus
-        trainJourneyChoice = updated.journey.train
-        changeLost = updated.changeLost
-    } else if (train != null) {
-        trainJourneyChoice = LiveTimes.train(train, elapsed)
-    } else if (bus != null) {
-        val updated = LiveTimes.bus(bus, elapsed, tracked)
-        journeyChoice = updated.journey
-        changeLost = updated.changeLost
-    }
+    val moved = shownTrip().moved((now - asOf) / 1000f, tracked)
+    keepShown(moved.trip)
     if (tracked != null) {
         laterBuses = laterBuses(tracked)
     } else {
@@ -560,7 +459,7 @@ internal fun MainActivity.updateJourneyTimes(tracked: List<TrackedVehicle>? = nu
         showSummary(directWalkingSeconds)
         directDestination?.let { renderWalk(it) }
     } else {
-        binding.journeyTitle.text = getString(R.string.transit_summary, minutes(transitSeconds()))
+        binding.journeyTitle.text = getString(R.string.transit_summary, minutes(shownTrip().travelSeconds()))
         showSummary(transitSeconds())
         transitGuide?.let {
             JourneyGuideRenderer.render(this, layoutInflater, binding.journeySteps, binding.sharedDirections,
@@ -568,16 +467,12 @@ internal fun MainActivity.updateJourneyTimes(tracked: List<TrackedVehicle>? = nu
         }
         showAlertRow()
         updateAlertButton()
-        for (index in 0 until binding.journeyOptions.childCount) {
-            val option = journeyOptions.getOrNull(index) ?: break
-            (binding.journeyOptions.getChildAt(index) as? Chip)?.text = optionLabel(option, optionMinutes(index))
-        }
     }
-    updateModeSwitch()
+    updateJourneyNotice()
     // Once it has got there nothing moves on any more.
     if (!walkingMode && transitSeconds() <= 0f) journeyTimesAsOf = null
     // Another way to go may still work, but not one the rider is walking instead of.
-    return (changeLost || firstRideOutOfReach()) && !walkingMode
+    return (moved.changeLost || firstRideOutOfReach()) && !walkingMode
 }
 
 /**
@@ -603,19 +498,8 @@ internal fun MainActivity.remeasureWalk(from: GeoPoint) {
         directWalkingMetres = directWalkingDistance(destination.latitude, destination.longitude)
         directWalkingSeconds = directWalkingMetres / WALKING_METRES_PER_SECOND
         fun metresTo(latitude: Double, longitude: Double) = walks.estimatedMetresTo(latitude, longitude)
-        fun JourneyChoice.fromHere() = copy(walkingMetres = metresTo(boardAt.latitude, boardAt.longitude))
-        fun ScheduledTrainJourney.fromHere() = copy(walkingMetres = metresTo(boardAt.latitude, boardAt.longitude))
-        val mixed = mixedJourneyChoice
-        if (mixed != null) {
-            val moved = if (mixed.busFirst) mixed.copy(bus = mixed.bus.fromHere()) else mixed.copy(train = mixed.train.fromHere())
-            mixedJourneyChoice = moved
-            journeyChoice = moved.bus
-            trainJourneyChoice = moved.train
-        } else {
-            journeyChoice = journeyChoice?.fromHere()
-            trainJourneyChoice = trainJourneyChoice?.fromHere()
-        }
-        walkingIsFaster = directWalkingSeconds < transitSeconds() - rideLeaveOffset()
+        keepShown(shownTrip().withFirstWalk(::metresTo))
+        trips = trips.map { it.withFirstWalk(::metresTo) }
         updateJourneyTimes()
         renderVehicles()
     }
@@ -650,22 +534,6 @@ private fun MainActivity.firstRideOutOfReach(): Boolean {
     return DepartureTiming.outOfReach(boardingInSeconds() ?: return false, walk ?: return false)
 }
 
-/** How long option [index] takes from now: the one showing is followed live, the rest only age. */
-private fun MainActivity.optionMinutes(index: Int): Int {
-    if (travelTime != null) return journeyOptions[index].let { minutes(it.totalSeconds - leaveOffset(it.bus, it.mixed, null)) }
-    if (index == selectedOption && transitGuide != null) return minutes(transitSeconds())
-    val age = optionsPlannedAt?.let { (SystemClock.elapsedRealtime() - it) / 1000f } ?: 0f
-    return minutes(journeyOptions[index].totalSeconds - age)
-}
-
-private fun MainActivity.optionLabel(option: JourneyOption, minutes: Int) =
-    getString(R.string.option_label, getString(when (option.reason) {
-        OptionReason.BEST -> R.string.option_best
-        OptionReason.FEWEST_CHANGES -> R.string.option_fewest_changes
-        OptionReason.FASTEST -> R.string.option_fastest
-        OptionReason.LEAST_WALKING -> R.string.option_least_walking
-    }), minutes)
-
 internal fun MainActivity.showJourneyMessage(message: String) = showJourneyMessage(message, null)
 
 /** A message in the sheet, with the one button that gets past it when there is one. */
@@ -675,6 +543,7 @@ internal fun MainActivity.showJourneyMessage(
     action: MessageAction? = null,
     offerStart: Boolean = false
 ) {
+    rideShown = false
     hideTravelModeChoices()
     transitGuide = null
     journeyTimesAsOf = null
@@ -693,24 +562,31 @@ internal fun MainActivity.showJourneyMessage(
 }
 
 /** The button under a message or a walk shown for want of a ride; null takes both buttons away. */
-private fun MainActivity.offer(action: MessageAction?) {
+internal fun MainActivity.offer(action: MessageAction?) {
     messageAction = action
     binding.locationSettingsButton.visibility = if (action == null) View.GONE else View.VISIBLE
     action?.let { binding.locationSettingsButton.setText(it.label) }
     binding.chooseStartButton.visibility = View.GONE
 }
 
-internal fun MainActivity.selectWalkingMode(frame: Boolean = true) {
-    val destination = directDestination ?: return
-    // Not cancelling planning here: a journey that turns out quicker on foot lands here from within it.
-    if (journeyChoice == null && trainJourneyChoice == null) return
+/** Puts the walk on the map and its one step in the panel. */
+internal fun MainActivity.showWalk(address: Pair<Double, Double>, frame: Boolean) {
+    keepShown(Trip())
+    transitGuide = null
+    selectedRoute = null
+    selectedPattern = null
+    highlightedVehicleId = null
+    binding.destinationLayout.error = null
+    offer(null)
+    measureWholeWalk(address)
     walkingMode = true
-    showOptionsRow(false)
     binding.journeyTitle.text = getString(R.string.walk_summary, minutes(directWalkingSeconds))
     showSummary(directWalkingSeconds)
-    updateModeSwitch()
-    renderWalk(destination)
+    val showing = binding.journeyCard.visibility == View.VISIBLE && binding.journeySteps.childCount > 0
+    renderWalk(GeoPoint(address.first, address.second))
     binding.alertRow.visibility = View.GONE
+    updateJourneyNotice()
+    showJourneySheet(if (showing) null else BottomSheetBehavior.STATE_COLLAPSED)
     renderVehicles()
     if (frame) frameCurrentJourney()
 }
@@ -726,40 +602,16 @@ internal fun MainActivity.showWalkingOnly(
     @StringRes reason: Int = R.string.no_ride_beats_walking,
     action: MessageAction? = null
 ) {
-    hideTravelModeChoices()
-    if (destination.trim() != myLocationLabel) {
-        recentDestinations.add(destination, address.first, address.second)
-    }
-    journeyChoice = null
-    trainJourneyChoice = null
-    mixedJourneyChoice = null
-    transitGuide = null
-    selectedRoute = null
-    selectedPattern = null
-    highlightedVehicleId = null
-    binding.destinationLayout.error = null
-    offer(action)
     walkingOnlyReason = reason
-    val target = GeoPoint(address.first, address.second)
-    directDestination = target
-    directWalkingMetres = directWalkingDistance(address.first, address.second)
-    directWalkingSeconds = directWalkingMetres / WALKING_METRES_PER_SECOND
-    walkingMode = true
     // Only the time of arrival moves on here; there is no ride to follow. A walk for later stands as planned.
-    journeyTimesAsOf = if (travelTime == null) SystemClock.elapsedRealtime() else null
-    binding.journeyTitle.text = getString(R.string.walk_summary, minutes(directWalkingSeconds))
-    showSummary(directWalkingSeconds)
-    renderWalk(target)
-    updateJourneyNotice()
-    showJourneySheet(BottomSheetBehavior.STATE_COLLAPSED)
-    renderVehicles()
-    frameCurrentJourney()
+    showTrips(destination, address, emptyList(), if (travelTime == null) SystemClock.elapsedRealtime() else null,
+        note = reason, action = action)
 }
 
 /** The one step of a walk, with why there is no ride when there is none. */
 private fun MainActivity.renderWalk(destination: GeoPoint) {
     val guide = JourneySteps.forWalking(this, directWalkingMetres.roundToInt(), destination)
-    val alone = journeyChoice == null && trainJourneyChoice == null
+    val alone = trips.all { it.onFoot }
     JourneyGuideRenderer.render(this, layoutInflater, binding.journeySteps, binding.sharedDirections,
         if (!alone) guide else guide.copy(notes = listOf(JourneyNote(
             if (walkingOnlyReason == R.string.no_ride_beats_walking) R.drawable.ic_bolt else R.drawable.ic_info,
@@ -773,24 +625,6 @@ private fun MainActivity.renderWalk(destination: GeoPoint) {
  */
 internal fun MainActivity.worthTaking(totalSeconds: Float, walkSeconds: Float) =
     walkSeconds > LONGEST_WALK_ALONE_SECONDS || totalSeconds <= maxOf(walkSeconds * WORTH_WALK_FACTOR, walkSeconds + WORTH_WALK_SLACK_SECONDS)
-
-internal fun MainActivity.selectBusMode() {
-    if (journeyChoice == null && trainJourneyChoice == null) return
-    walkingMode = false
-    renderJourneyOptionChips()
-    val transitSeconds = transitSeconds()
-    binding.journeyTitle.text = getString(R.string.transit_summary, minutes(transitSeconds - rideLeaveOffset()))
-    showSummary(transitSeconds)
-    updateModeSwitch()
-    transitGuide?.let {
-        JourneyGuideRenderer.render(this, layoutInflater, binding.journeySteps, binding.sharedDirections,
-            it, ::openWalkingDirections)
-    }
-    showAlertRow()
-    updateAlertButton()
-    renderVehicles()
-    frameCurrentJourney()
-}
 
 /** Under the title: when the rider gets there. When to set off rides on the first step, just below. */
 private fun MainActivity.showSummary(totalSeconds: Float) {
@@ -813,28 +647,12 @@ internal fun MainActivity.transitSeconds() = mixedJourneyChoice?.estimatedTotalS
     ?: journeyChoice?.estimatedTotalSeconds ?: 0f
 
 /**
- * Walking is offered only when it beats the ride: the journey then walks, and this button offers
- * the ride anyway (or, once riding, the walk back). When the ride is quicker there is no choice to make.
- */
-private fun MainActivity.updateModeSwitch() {
-    updateJourneyNotice()
-    val button = binding.modeSwitchButton
-    if (!walkingIsFaster || (journeyChoice == null && trainJourneyChoice == null)) {
-        button.visibility = View.GONE
-        return
-    }
-    button.text = if (walkingMode) getString(R.string.ride_anyway, minutes(transitSeconds() - rideLeaveOffset()))
-        else getString(R.string.walk_instead, minutes(directWalkingSeconds))
-    button.setIconResource(if (walkingMode) R.drawable.ic_bus else R.drawable.ic_walk)
-    button.visibility = View.VISIBLE
-}
-
-/**
  * With a journey open the live count is out of the way, so the sheet itself says when its times stand
  * still, or that they were never live and why.
  */
 internal fun MainActivity.updateJourneyNotice() {
-    val show = (feedDown || ridesByTimetable) && travelTime == null && !walkingMode && (journeyChoice != null)
+    val show = panelView != PanelView.RADAR && (feedDown || ridesByTimetable) && travelTime == null && !walkingMode &&
+        journeyChoice != null
     val text = getString(if (ridesByTimetable) timetableReason else R.string.journey_feed_down)
     // Set only when it changes: TalkBack reads it out each time.
     if (show && binding.journeyNotice.text.toString() != text) binding.journeyNotice.text = text
@@ -843,12 +661,11 @@ internal fun MainActivity.updateJourneyNotice() {
 
 internal fun MainActivity.hideTravelModeChoices() {
     walkingMode = false
-    journeyOptions = emptyList()
-    showOptionsRow(false)
-    walkingIsFaster = false
-    binding.modeSwitchButton.visibility = View.GONE
+    trips = emptyList()
+    tripsAsOf = null
+    tripNote = null
     binding.alertRow.visibility = View.GONE
-    updateJourneyNotice()
+    showPanelParts()
 }
 
 internal fun MainActivity.directWalkingDistance(latitude: Double, longitude: Double): Float {

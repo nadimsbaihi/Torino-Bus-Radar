@@ -75,13 +75,15 @@ internal class OfflinePlaceOverlay(
             projection.toPixels(point, pixel)
             // One dot to a small square of the screen; the rest would only smear into it.
             if (!taken.add(cell(floor(pixel.y / square).toInt(), floor(pixel.x / square).toInt()))) continue
-            canvas.drawCircle(pixel.x.toFloat(), pixel.y.toFloat(), radius, pointPaint)
-            if (names[index].isNotEmpty()) drawLabel(canvas, index)
+            // A dot without its name says nothing, so a place is drawn whole or not at all.
+            if (names[index].isNotEmpty() && drawLabel(canvas, index)) {
+                canvas.drawCircle(pixel.x.toFloat(), pixel.y.toFloat(), radius, pointPaint)
+            }
         }
     }
 
-    /** Writes a point's name over its dot at [pixel], unless a label already there would touch it. */
-    private fun drawLabel(canvas: Canvas, index: Int) {
+    /** Writes a point's name over [pixel]; false when a label already there would touch it. */
+    private fun drawLabel(canvas: Canvas, index: Int): Boolean {
         if (halfWidths[index].isNaN()) halfWidths[index] = textPaint.measureText(names[index]) / 2f
         val padding = LABEL_PADDING_DP * density
         val halfWidth = halfWidths[index] + padding
@@ -93,7 +95,7 @@ internal class OfflinePlaceOverlay(
         var i = 0
         while (i < labelCount) {
             if (left < labelBounds[i + 2] && labelBounds[i] < right &&
-                top < labelBounds[i + 3] && labelBounds[i + 1] < bottom) return
+                top < labelBounds[i + 3] && labelBounds[i + 1] < bottom) return false
             i += 4
         }
         if (labelCount + 4 > labelBounds.size) labelBounds = labelBounds.copyOf(labelBounds.size * 2)
@@ -105,6 +107,7 @@ internal class OfflinePlaceOverlay(
         labelled[labelCount / 4] = index
         labelCount += 4
         canvas.drawText(names[index], pixel.x.toFloat(), baseline, textPaint)
+        return true
     }
 
     /** The place whose name, as last drawn, is under a tap at [point]. */
@@ -123,7 +126,8 @@ internal class OfflinePlaceOverlay(
 
     companion object {
         private const val TAP_MARGIN_DP = 6f
-        const val MIN_ZOOM = 17.0
+        // From here a street or two fills the screen; any further out the names would bury the buses.
+        const val MIN_ZOOM = 19.0
         private const val SQUARE_DP = 22f
         private const val LABEL_PADDING_DP = 2f
         private const val MAX_LABEL_LENGTH = 30

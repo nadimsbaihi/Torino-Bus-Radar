@@ -201,40 +201,12 @@ class NavigationBackTest {
         assertEquals(View.VISIBLE, binding.liveStatus.visibility)
     }
 
-    // A ride so slow that walking wins.
-    private val slowRide get() = journey.copy(estimatedTotalSeconds = 100_000f)
-
-    @Test fun aRideQuickerThanWalkingOffersNoWalk() {
+    @Test fun aRideShowsItsSteps() {
         val (activity, binding) = screen()
         show(activity)
 
         assertEquals(4, binding.journeySteps.childCount)
         assertTrue(binding.journeySummary.text.isNotEmpty())
-        assertEquals(View.GONE, binding.modeSwitchButton.visibility)
-    }
-
-    @Test fun quickerOnFootTheJourneyWalksAndOffersTheRideAnyway() {
-        val (activity, binding) = screen()
-        show(activity, slowRide)
-
-        assertEquals(1, binding.journeySteps.childCount)
-        fun prefix(id: Int) = activity.getString(id, 0).substringBefore("0").trimEnd('(', '~', ' ')
-        // The quickest way needs no saying; only the ride is offered.
-        assertTrue(binding.sharedDirections.text.isNullOrEmpty())
-        assertEquals(View.VISIBLE, binding.modeSwitchButton.visibility)
-        assertTrue(binding.modeSwitchButton.text.startsWith(prefix(R.string.ride_anyway)))
-
-        binding.modeSwitchButton.performClick()
-        settle()
-        assertEquals(4, binding.journeySteps.childCount)
-        assertTrue(binding.modeSwitchButton.text.startsWith(prefix(R.string.walk_instead)))
-        // A live update keeps the ride the rider chose.
-        show(activity, slowRide)
-        assertEquals(4, binding.journeySteps.childCount)
-
-        binding.modeSwitchButton.performClick()
-        settle()
-        assertEquals(1, binding.journeySteps.childCount)
     }
 
     @Test fun theZoomButtonsStayUntilTheMenuPutsThemAway() {
@@ -372,7 +344,8 @@ class NavigationBackTest {
 
     @Test fun walkingDoesNotLaunchMapsUntilAsked() {
         val (activity, binding) = screen()
-        show(activity, slowRide)
+        activity.showWalkingOnly("Piazza Castello", exit.latitude to exit.longitude)
+        activity.openTrip(activity.trips.single())
         shadowOf(activity).clearNextStartedActivities()
         settle()
 
@@ -388,15 +361,6 @@ class NavigationBackTest {
         directions.performClick()
         assertEquals("google.navigation:q=${exit.latitude},${exit.longitude}&mode=w",
             shadowOf(activity).nextStartedActivity.data.toString())
-    }
-
-    @Test fun choosingTransitAgainRestoresTheSteps() {
-        val (activity, binding) = screen()
-        show(activity, slowRide)
-
-        binding.modeSwitchButton.performClick()
-
-        assertEquals(4, binding.journeySteps.childCount)
     }
 
     @Test fun theBoardingStepOffersDirectionsToThatStop() {
@@ -492,6 +456,7 @@ class NavigationBackTest {
 
         binding.closeJourneyButton.performClick()
         settle()
-        assertEquals(top / 2, binding.map.mapCenterOffsetY)
+        // Not the height measured first: the line about opening the offline map may have gone since.
+        assertEquals(binding.topControls.height / 2, binding.map.mapCenterOffsetY)
     }
 }

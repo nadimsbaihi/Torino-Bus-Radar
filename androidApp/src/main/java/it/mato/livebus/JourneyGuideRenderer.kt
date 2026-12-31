@@ -90,13 +90,6 @@ internal object JourneyGuideRenderer {
         }
     }
 
-    fun appendNote(notesView: TextView, note: String) {
-        val current = notesView.text
-        notesView.text =
-            if (current.isEmpty()) note else SpannableStringBuilder(current).append("\n").append(note)
-        notesView.visibility = View.VISIBLE
-    }
-
     fun sizedIcon(context: Context, icon: Int, sizePx: Float, tint: Int): Drawable =
         requireNotNull(AppCompatResources.getDrawable(context, icon)).mutate().apply {
             setBounds(0, 0, sizePx.roundToInt(), sizePx.roundToInt())

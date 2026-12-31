@@ -35,9 +35,8 @@ class StopDirectoryTest {
     @Test fun aStopKnowsItsLinesAndItsNeighbours() {
         assertEquals(listOf("4", "10"), directory.linesAt("n"))
         assertEquals(listOf("n", "s"), directory.nearest(45.07, 7.68, 2).map { it.first.id })
-        val seen = mutableListOf<String>()
-        directory.forEachIn(45.069, 7.679, 45.071, 7.681) { seen += it.id }
-        assertEquals(setOf("n", "s"), seen.toSet())
+        assertEquals(listOf("n", "s"), directory.within(45.07, 7.68, 500f).map { it.first.id })
+        assertEquals(listOf("n"), directory.within(45.07, 7.68, 5f).map { it.first.id })
     }
 
     @Test fun theMetroSaysWhenItNextLeavesEachWay() {

@@ -8,6 +8,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.cos
 
 data class OfflinePlace(
@@ -30,7 +31,7 @@ class OfflineCity private constructor(
 ) {
     private val walkGraph by lazy { WalkGraph.load(walkGraphFile) }
 
-    /** The offline map shares the same places as search. Load on an IO thread. */
+    /** The offline map shares the same places as search, but for the stops. Load on an IO thread. */
     internal val mapPlaces: List<LabelledGeoPoint> by lazy {
         database.rawQuery("""
             SELECT lat, lon, name
@@ -39,14 +40,36 @@ class OfflineCity private constructor(
         """.trimIndent(), null).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    add(LabelledGeoPoint(cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2)))
+                    val latitude = cursor.getDouble(0)
+                    val longitude = cursor.getDouble(1)
+                    val name = cursor.getString(2)
+                    if (!isStopName(name, latitude, longitude)) add(LabelledGeoPoint(latitude, longitude, name))
                 }
             }
         }
     }
 
-    fun walkingDistancesFrom(latitude: Double, longitude: Double): WalkGraph.Distances =
-        walkGraph.distancesFrom(latitude, longitude)
+    // Where each stop name is used, from "Fermata 3204 - CAMPO 47".
+    private val stopNames: Map<String, List<Pair<Double, Double>>> by lazy {
+        database.rawQuery("SELECT lat, lon, name FROM places WHERE kind = 'bus_stop'", null).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(2).substringAfter(" - ").lowercase(Locale.ROOT) to
+                    (cursor.getDouble(0) to cursor.getDouble(1)))
+            }
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    /**
+     * OpenStreetMap has the stops too, each named after a street or square like any other place: on the map
+     * "Bertola" four times over looks like four places called that.
+     */
+    private fun isStopName(name: String, latitude: Double, longitude: Double) =
+        stopNames[name.lowercase(Locale.ROOT)].orEmpty().any { (stopLatitude, stopLongitude) ->
+            abs(stopLatitude - latitude) < STOP_NAME_DEGREES && abs(stopLongitude - longitude) < STOP_NAME_DEGREES }
+
+    fun walkingDistancesFrom(latitude: Double, longitude: Double,
+                             maxMetres: Float = WalkGraph.MAX_ROUTE_METRES): WalkGraph.Distances =
+        walkGraph.distancesFrom(latitude, longitude, maxMetres)
 
     fun shortWalkMetres(fromLatitude: Double, fromLongitude: Double,
                         toLatitude: Double, toLongitude: Double,
@@ -139,6 +162,9 @@ class OfflineCity private constructor(
     }
 
     companion object {
+        // About 60 metres north to south: the signs of one stop on either side of its street.
+        private const val STOP_NAME_DEGREES = 0.0006
+
         fun open(context: Context): OfflineCity {
             val manifest = JSONObject(context.assets.open("offline/manifest.json")
                 .bufferedReader().use { it.readText() })

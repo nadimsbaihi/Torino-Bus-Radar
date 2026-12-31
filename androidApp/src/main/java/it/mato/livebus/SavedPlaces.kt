@@ -16,7 +16,7 @@ data class SavedPlace(
     val address: String,
     val latitude: Double,
     val longitude: Double,
-    /** Set for a favourite stop: choosing it lists its buses instead of planning a journey to it. */
+    /** Set for a stop saved from its bubble, whose bookmark is then filled. */
     val stopId: String? = null
 ) {
     /** The name, then the address when that says more than the name does. */

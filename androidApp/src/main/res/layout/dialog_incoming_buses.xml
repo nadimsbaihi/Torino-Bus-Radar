@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The next buses around the rider; says so when there are none. -->
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="96dp"
+    android:paddingTop="8dp">
+
+    <ListView
+        android:id="@+id/incomingList"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:divider="@null" />
+
+    <ProgressBar
+        android:id="@+id/incomingProgress"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center" />
+
+    <TextView
+        android:id="@+id/incomingEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="16dp"
+        android:text="@string/incoming_none"
+        android:textColor="@color/muted"
+        android:textSize="15sp"
+        android:visibility="gone" />
+</FrameLayout>

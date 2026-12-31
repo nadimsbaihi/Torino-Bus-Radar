@@ -230,6 +230,7 @@ class BusAlertService : Service() {
                 val vehicles = index.inService(repository.vehicles())
                 val tracked = index.trackVehicles(vehicles)
                 BusSpeedStore.save(applicationContext)
+                TerminusWaitStore.save(applicationContext)
                 val onLine = tracked.filter {
                     it.pattern.routeId == alert.routeId && (direction == null || it.pattern.directionId == direction)
                 }

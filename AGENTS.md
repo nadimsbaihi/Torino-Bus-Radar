@@ -24,7 +24,7 @@ MATO flavor build:
 ```
 
 Unit-test notes:
-- Android tests run with `-Dtorinobusradar.offline=true` and `forkEvery = 10` (59 test files / 498 tests); open the app's screen through the `Screens` rule, which closes it again, or the worker's memory fills.
+- Android tests run with `-Dtorinobusradar.offline=true` and `forkEvery = 10` (62 test files / 531 tests); open the app's screen through the `Screens` rule, which closes it again, or the worker's memory fills.
 - CI runs `testGttDebugUnitTest` and `lintGttDebug` only. `GttRepositoryTest` explicitly resets `DataSource.save(..., matoLive = false)` in `@Before`, so `testMatoDebugUnitTest` passes as well.
 
 Data & offline asset builders (stdlib Python 3):
@@ -51,7 +51,7 @@ python3 tools/build_train_index.py --metro gtt_gtfs.zip androidApp/src/main/asse
 
 ```
 androidApp/src/main/
-  java/it/mato/livebus/   # 61 flat Kotlin files (no subpackages)
+  java/it/mato/livebus/   # 66 flat Kotlin files (no subpackages)
   res/                    # Layouts, drawables, values/ and values-it/ (EN/IT)
   assets/
     transit_index.json          # OTA-updatable bus/tram GTFS index (schema v6)
@@ -77,20 +77,24 @@ Untracked `app/`, `dist/`, and `node_modules/` directories at the repo root are 
 - `MatoApplication.kt` — App bootstrap, lazy `OfflineCity`, thread-safe timetable cache with atomic `reloadTimetables()`, osmdroid/Mapsforge setup.
 - `MainActivity.kt` — Single-activity shell holding shared `internal` state, activity result launchers, lifecycle, back stack, drawer menu, hints, and snackbars.
 - `MainMapOverlays.kt` — Map setup, zoom controls, layer switching, async `OfflinePlaceOverlay` attachment, `BusMarker`, vehicle/course/stop-arrivals/journey overlays, and framing.
-- `MainJourney.kt` — Multi-modal planning, journey display, option chips, walking/transit switch, and external walking handoff.
+- `MainJourney.kt` — Multi-modal planning, display of one trip or walk, keeping its times current, and external walking handoff.
+- `MainRide.kt` — While the reminder has the rider on board, the panel and the pill show that ride instead of new ways there.
+- `MainTrips.kt` — The panel's Routes and Radar tabs (`PanelView`): the list of trips, opening one and going back, and the radar's buses. The first trip listed stays "displayed" underneath the list.
 - `MainPlanLater.kt` — "Leave at" / "Arrive by" menu and dialog, and showing what `LaterPlanner` finds for that time; also the timetable rides that stand in for live ones on "Leave now".
 - `MainJourneySheet.kt` — Journey bottom sheet lifecycle/insets, route card, start picker menu, swap action, and leave-reminder controls.
 - `MainSearchPlaces.kt` — Search autocomplete adapter (lines, stops, places), Enter handling, saved/recent place pickers, long-press map spot pin, and train-inclusion preset.
 - `MainLocationAndLive.kt` — 15s live polling, freshness labels, out-of-date warning, automatic replanning, location/geocoding coroutines, and incoming intents (`SEND`, shortcut, `geo:`).
-- `MainStopsAndLines.kt` — Tappable stops, stop bubble actions, nearby stops list, "only this line" mode and its filter pill.
+- `MainStopsAndLines.kt` — Opening a stop, stop bubble actions, the live list of incoming buses, "only this line" mode and its filter pill.
 - `MainDialogs.kt` — Dialogs for map layer, data source, appearance, map colors, line filter, spare time, save/edit place, and custom start picker.
 - `AppUpdateController.kt` — APK release checks/download/install (`FileProvider`) and OTA timetable update prompts + hot reload.
 - `JourneyGuideRenderer.kt` — Inflates step rows, transit rails, and icon-prefixed notes inside the journey sheet.
 - `MapMarkers.kt` — `BusIconCache` and Canvas factories (`MapMarkers`) for bus teardrops, oriented trams, rider dot, swatches, and stop/start dots.
 
 **Map, UI & Places Helpers**
-- `OfflinePlaceOverlay.kt` — Zoom-gated (`>= 17`) overlay drawing searchable OSM places from `places.sqlite` with collision culling.
-- `StopOverlay.kt` / `StopDirectory.kt` — Every GTT stop as a tappable dot (zoom `>= 16.5`), and stop lookup by number, place and distance.
+- `OfflinePlaceOverlay.kt` — Zoom-gated (`>= 19`) overlay drawing searchable OSM places from `places.sqlite` with collision culling.
+- `StopDirectory.kt` — Stop lookup by number, place and distance. Stops are not drawn on the map except along a bus's course.
+- `Radar.kt` — The catchable live buses that leave the rider less to walk to the destination.
+- `IncomingBuses.kt` — The next bus of every line and direction the rider can still catch nearby.
 - `BusBubble.kt` — Bus info bubble with its "Only line X" action.
 - `SharedText.kt` — Reads coordinates, a line number or an address out of text shared from other apps (short links are handed to `ShortLinks`).
 - `ShortLinks.kt` — Looks up shortened Google Maps/OpenStreetMap links after the rider agrees; reads the redirect, never opens the page.
@@ -98,6 +102,7 @@ Untracked `app/`, `dist/`, and `node_modules/` directories at the repo root are 
 - `MapTheme.kt` — Day/night render theme selection and separate tile cache keys.
 - `MapBubble.kt` — Material rounded card styling with pointer for map info windows.
 - `SpotInfoWindow.kt` — Long-press confirmation bubble ("Go here").
+- `Trip.kt` — One row of the list of trips (`Trip`): its legs, times, and whether it is still possible; `Trips` puts the walk and the tags in.
 - `StopArrivals.kt` — Upcoming stop arrivals computation and `StopArrivalsWindow`.
 - `Appearance.kt` — `SYSTEM` / `LIGHT` / `DARK` night-mode preference.
 - `MarkerColor.kt` — Day/night marker palettes and non-clashing `MapColors` validation.
@@ -130,13 +135,14 @@ Untracked `app/`, `dist/`, and `node_modules/` directories at the repo root are 
 - `RouteShape.kt` — Google polyline decoding and DP stop-to-shape alignment.
 - `BusSpeeds.kt` — Time-bucketed Bayesian speed estimator with 14-day exponential decay and fix sampler.
 - `BusSpeedStore.kt` — Persistence for learned line speeds (`filesDir/bus_speeds.txt`).
+- `TerminusWaits.kt` — How long buses really stand at each terminus, per run and per vehicle (`filesDir/terminus_waits.txt`), plus what `tools/collect_terminus_waits.py --publish` uploads to the `data` release as `terminus_waits.txt.gz`.
 - `Reliability.kt` — Arrival/walk uncertainty and Normal CDF transfer-chance penalties.
 
 **Offline City & Routing**
 - `OfflineCity.kt` — Verifies/extracts `offline/` assets to `noBackupFilesDir`, runs FTS4 search with Italian abbreviation expansion, and exposes lazy `mapPlaces`.
 - `WalkGraph.kt` — Custom `MATOWLK1` CSR pedestrian graph with Dijkstra (`distancesFrom`) and bounded A* (`shortWalkMetres`/`shortWalkRoute`).
 - `JourneyPlanner.kt` — Multi-modal query orchestration (live buses + scheduled metro/rail + street walks) and `WalkingPreference`.
-- `RoundPlanner.kt` — RAPTOR-inspired round-based multi-criteria search and option selection (`BEST`, `FEWEST_CHANGES`, `FASTEST`, `LEAST_WALKING`).
+- `RoundPlanner.kt` — RAPTOR-inspired round-based multi-criteria search and option selection (`BEST`, `FEWEST_CHANGES`, `FASTEST`, `LEAST_WALKING`, `ALTERNATIVE`).
 - `LiveTimes.kt` — Moves the times of the journey on screen on between plans and spots a lost change.
 - `JourneySteps.kt` — Converts planned journeys into localized UI steps and notes.
 

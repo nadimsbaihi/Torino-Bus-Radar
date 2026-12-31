@@ -70,7 +70,8 @@ internal fun parseTransitIndex(context: Context, json: String): TransitIndex {
     val trams = root.optJSONArray("trams")?.let { array ->
         (0 until array.length()).mapTo(HashSet()) { array.getString(it) }
     }.orEmpty()
-    return TransitIndex.create(patterns, trams, BusSpeedStore.shared(context), serviceDates)
+    return TransitIndex.create(patterns, trams, BusSpeedStore.shared(context),
+        TerminusWaitStore.shared(context), serviceDates)
 }
 
 internal fun cleanTransitStopName(value: String) =
